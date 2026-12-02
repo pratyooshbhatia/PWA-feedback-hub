@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -6,8 +6,10 @@ import {
   FileCode2,
   Globe,
   History,
+  LogOut,
   Menu,
   MessageSquareText,
+  RefreshCw,
   Send,
   Settings,
   ShieldOff,
@@ -15,7 +17,9 @@ import {
   X,
 } from 'lucide-react';
 import { useHubStore } from './demo/useHubStore';
+import { getBrowserSupabaseClient, getFrontendSupabaseStatus } from './lib/supabaseClient';
 import { ActivityLogView } from './components/ActivityLogView';
+import { AdminAuthGate } from './components/AdminAuthGate';
 import { CampaignsView } from './components/CampaignsView';
 import { CustomersView } from './components/CustomersView';
 import { FeedbackView } from './components/FeedbackView';
@@ -56,22 +60,76 @@ const NAV_ITEMS: { id: NavId; label: string; icon: typeof BarChart3 }[] = [
   { id: 'activity', label: 'Activity Log', icon: Activity },
 ];
 
+function parseDirectPublicRoute(): { mode: 'feedback' | 'unsubscribe'; token: string; standalone: true } | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname;
+  const fbMatch = path.match(/^\/feedback\/([^/?#]+)$/);
+  if (fbMatch?.[1]) {
+    return { mode: 'feedback', token: decodeURIComponent(fbMatch[1]), standalone: true };
+  }
+  const unsMatch = path.match(/^\/unsubscribe\/([^/?#]+)$/);
+  if (unsMatch?.[1]) {
+    return { mode: 'unsubscribe', token: decodeURIComponent(unsMatch[1]), standalone: true };
+  }
+  return null;
+}
+
 export function AppShell() {
-  const store = useHubStore();
+  const supabaseStatus = getFrontendSupabaseStatus();
+  const [authReady, setAuthReady] = useState(!supabaseStatus.configured);
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [forceDemoPreview, setForceDemoPreview] = useState(false);
+
+  const isLiveAuthenticated = supabaseStatus.configured && Boolean(authEmail) && !forceDemoPreview;
+  const store = useHubStore({ liveMode: isLiveAuthenticated, authEmail });
+
   const [activeNav, setActiveNav] = useState<NavId>('overview');
   const [campaignFilter, setCampaignFilter] = useState<string>('ALL');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [publicPreview, setPublicPreview] = useState<{
     mode: 'feedback' | 'unsubscribe';
     token: string;
-  } | null>(null);
+    standalone?: boolean;
+  } | null>(() => parseDirectPublicRoute());
 
-  // Render completely isolated public customer surfaces when previewing them
+  useEffect(() => {
+    const client = getBrowserSupabaseClient();
+    if (!client) {
+      setAuthReady(true);
+      return;
+    }
+    let mounted = true;
+    void client.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      setAuthEmail(data.session?.user?.email ?? null);
+      setAuthReady(true);
+    });
+    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      setAuthEmail(session?.user?.email ?? null);
+      setAuthReady(true);
+    });
+    return () => {
+      mounted = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  const handleSignOut = async () => {
+    const client = getBrowserSupabaseClient();
+    if (client) {
+      await client.auth.signOut();
+    }
+    setAuthEmail(null);
+    setForceDemoPreview(false);
+  };
+
+  // Render completely isolated public customer surfaces (never blocked by admin login!)
   if (publicPreview?.mode === 'feedback') {
     return (
       <PublicFeedbackPage
         store={store}
         token={publicPreview.token}
+        standalonePublicRoute={Boolean(publicPreview.standalone)}
         onExitPreview={() => setPublicPreview(null)}
       />
     );
@@ -81,9 +139,24 @@ export function AppShell() {
       <PublicUnsubscribePage
         store={store}
         token={publicPreview.token}
+        standalonePublicRoute={Boolean(publicPreview.standalone)}
         onExitPreview={() => setPublicPreview(null)}
       />
     );
+  }
+
+  // When Supabase keys are configured, open directly into Live Auth (NOT Demo Mode)
+  if (supabaseStatus.configured && !forceDemoPreview) {
+    if (!authReady) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center text-xs text-slate-600">
+          Checking Supabase workspace session…
+        </div>
+      );
+    }
+    if (!authEmail) {
+      return <AdminAuthGate onEnterDemoPreview={() => setForceDemoPreview(true)} />;
+    }
   }
 
   const pendingReviewCount = store.state.drafts.filter(
@@ -101,40 +174,94 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Conspicuous DEMO & TEST MODE Banner */}
-      <div className="bg-amber-950 text-amber-50 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border-b border-amber-900">
+      {/* Mode & Safety Banner */}
+      <div
+        className={`${
+          isLiveAuthenticated ? 'bg-slate-900 text-slate-100 border-slate-800' : 'bg-amber-950 text-amber-50 border-amber-900'
+        } px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border-b`}
+      >
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-          <span className="font-semibold tracking-tight text-amber-200">
-            PHASE 1 INTERACTIVE DEMO
+          <span className={`font-semibold tracking-tight ${isLiveAuthenticated ? 'text-emerald-300' : 'text-amber-200'}`}>
+            {isLiveAuthenticated ? 'LIVE SUPABASE WORKSPACE' : 'DEMO MODE (ADD SUPABASE KEYS FOR LIVE)'}
           </span>
           <span aria-hidden="true">·</span>
-          <span>Fictional data persisted locally</span>
+          <span>
+            {isLiveAuthenticated
+              ? `Signed in as ${authEmail}`
+              : 'Fictional data persisted locally'}
+          </span>
           <span aria-hidden="true">·</span>
-          <span className="font-mono text-amber-200">TEST MODE ON · PRODUCTION SENDING DISABLED</span>
+          <span className={`font-mono ${isLiveAuthenticated ? 'text-slate-300' : 'text-amber-200'}`}>
+            TEST MODE ON · PRODUCTION SENDING LOCKED
+          </span>
           <span aria-hidden="true">·</span>
           <span>₹0 Budget</span>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          <button
-            onClick={() => openPublicPreview('feedback', 'fbk_demo_urban_9f3a8c72e1')}
-            className="text-amber-200 hover:text-white underline whitespace-nowrap"
-          >
-            Test Public Form
-          </button>
-          <button
-            onClick={() => openPublicPreview('unsubscribe', 'uns_demo_urban_4c8e1a29b0')}
-            className="text-amber-200 hover:text-white underline whitespace-nowrap"
-          >
-            Test Opt-Out Page
-          </button>
-          <button
-            onClick={store.resetDemoData}
-            className="px-2 py-0.5 bg-amber-900 hover:bg-amber-800 border border-amber-700 rounded text-amber-100 whitespace-nowrap"
-          >
-            Reset Demo
-          </button>
+          {isLiveAuthenticated ? (
+            <>
+              <button
+                onClick={() => void store.refreshLiveWorkspace()}
+                className="text-slate-200 hover:text-white inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3 h-3 ${store.liveLoading ? 'animate-spin' : ''}`} />
+                Sync Live DB
+              </button>
+              <button
+                onClick={() => void handleSignOut()}
+                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-100 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <LogOut className="w-3 h-3" />
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <>
+              {supabaseStatus.configured && (
+                <button
+                  onClick={() => setForceDemoPreview(false)}
+                  className="text-emerald-300 hover:text-white underline whitespace-nowrap"
+                >
+                  Sign In to Live DB
+                </button>
+              )}
+              <button
+                onClick={() => openPublicPreview('feedback', 'fbk_demo_urban_9f3a8c72e1')}
+                className="text-amber-200 hover:text-white underline whitespace-nowrap"
+              >
+                Test Public Form
+              </button>
+              <button
+                onClick={() => openPublicPreview('unsubscribe', 'uns_demo_urban_4c8e1a29b0')}
+                className="text-amber-200 hover:text-white underline whitespace-nowrap"
+              >
+                Test Opt-Out Page
+              </button>
+              <button
+                onClick={store.resetDemoData}
+                className="px-2 py-0.5 bg-amber-900 hover:bg-amber-800 border border-amber-700 rounded text-amber-100 whitespace-nowrap"
+              >
+                Reset Demo
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Live Supabase Migration / Error Callout (when authenticated before SQL migration is run) */}
+      {isLiveAuthenticated && store.liveError && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <strong>Live Supabase Connection Notice:</strong> {store.liveError}
+          </div>
+          <button
+            onClick={() => void store.refreshLiveWorkspace()}
+            className="px-2.5 py-1 bg-white border border-amber-300 rounded font-medium hover:bg-amber-100 whitespace-nowrap"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 flex min-h-0">
         {/* Desktop Sidebar (248px) */}
@@ -180,27 +307,41 @@ export function AppShell() {
             </nav>
           </div>
 
-          {/* Active RBAC Persona Footer */}
+          {/* Authenticated Live Account OR Demo RBAC Persona Footer */}
           <div className="p-3.5 border-t border-slate-200 space-y-1.5 text-xs">
-            <label className="block text-[11px] font-medium text-slate-500">
-              Active Demo Role (RBAC)
-            </label>
-            <select
-              value={store.state.activeMemberId}
-              onChange={(e) => store.switchActiveMember(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-900"
-            >
-              {store.state.members
-                .filter((m) => m.active)
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.role})
-                  </option>
-                ))}
-            </select>
-            <p className="text-[11px] text-slate-500 truncate">
-              {store.state.settings.customerFacingBrand}
-            </p>
+            {isLiveAuthenticated ? (
+              <>
+                <p className="text-[11px] font-medium text-emerald-700">Authenticated Account</p>
+                <p className="font-semibold text-slate-900 truncate">
+                  {store.activeMember?.name ?? authEmail}
+                </p>
+                <p className="font-mono text-[11px] text-slate-500 truncate">
+                  {store.activeMember?.role ?? 'OWNER'} · {authEmail}
+                </p>
+              </>
+            ) : (
+              <>
+                <label className="block text-[11px] font-medium text-slate-500">
+                  Active Demo Role (RBAC)
+                </label>
+                <select
+                  value={store.state.activeMemberId}
+                  onChange={(e) => store.switchActiveMember(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-900"
+                >
+                  {store.state.members
+                    .filter((m) => m.active)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.role})
+                      </option>
+                    ))}
+                </select>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {store.state.settings.customerFacingBrand}
+                </p>
+              </>
+            )}
           </div>
         </aside>
 
@@ -245,7 +386,6 @@ export function AppShell() {
 
         {/* Main Viewport */}
         <div className="flex-1 flex flex-col min-w-0">
-          {/* Clean Top Context Bar */}
           <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -287,7 +427,6 @@ export function AppShell() {
             </div>
           </header>
 
-          {/* Active Section Content */}
           <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
             {activeNav === 'overview' && (
               <OverviewView

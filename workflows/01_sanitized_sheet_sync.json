@@ -1,0 +1,56 @@
+{
+  "name": "01 - Sanitized Google Sheet Sync (PWA Feedback Hub)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [220, 220],
+      "parameters": {}
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Daily Sync (08:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 400],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 8 * * *" }]
+        }
+      }
+    },
+    {
+      "id": "http-sync",
+      "name": "POST /api/v1/n8n/sync-sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/sync-sheet",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 45000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "POST /api/v1/n8n/sync-sheet", "type": "main", "index": 0 }]]
+    },
+    "Daily Sync (08:00)": {
+      "main": [[{ "node": "POST /api/v1/n8n/sync-sheet", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

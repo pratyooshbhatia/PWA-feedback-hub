@@ -1,0 +1,2 @@
+# Cloudflare Pages SPA fallback for /feedback/:token, /unsubscribe/:token, and admin routes
+/* /index.html 200

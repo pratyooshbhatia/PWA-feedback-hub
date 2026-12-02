@@ -33,9 +33,16 @@ import type {
   WorkspaceMember,
   WorkspaceRole,
 } from '../../../shared/types';
+import { callAuthenticatedAdminApi } from '../lib/apiClient';
+import { mapLiveBootstrapToHubState, type LiveBootstrapResponse } from '../lib/liveWorkspaceMapper';
 import { createInitialDemoState } from './seedData';
 
-const STORAGE_KEY = 'pwa_feedback_hub_demo_state_v1';
+const STORAGE_KEY = 'pwa_feedback_hub_demo_state_v2';
+
+export interface HubStoreOptions {
+  liveMode?: boolean;
+  authEmail?: string | null;
+}
 
 export interface ToastNotice {
   id: string;
@@ -61,17 +68,47 @@ function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 }
 
-export function useHubStore() {
+export function useHubStore(options: HubStoreOptions = {}) {
+  const isLiveMode = Boolean(options.liveMode);
   const [state, setState] = useState<HubState>(() => loadPersistedState());
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [needsMigration, setNeedsMigration] = useState(false);
+
+  const refreshLiveWorkspace = useCallback(async () => {
+    if (!isLiveMode) return;
+    setLiveLoading(true);
+    setLiveError(null);
+    const res = await callAuthenticatedAdminApi<LiveBootstrapResponse>('/api/v1/workspace/bootstrap', 'GET');
+    setLiveLoading(false);
+    if (!res.ok || !res.data?.ok) {
+      setLiveError(res.data?.error || `Failed to load live workspace (HTTP ${res.status}).`);
+      setNeedsMigration(Boolean(res.data?.needsMigration));
+      return;
+    }
+    setNeedsMigration(false);
+    setState(mapLiveBootstrapToHubState(res.data));
+  }, [isLiveMode]);
 
   useEffect(() => {
+    if (isLiveMode) {
+      void refreshLiveWorkspace();
+    } else {
+      setLiveError(null);
+      setNeedsMigration(false);
+      setState(loadPersistedState());
+    }
+  }, [isLiveMode, options.authEmail, refreshLiveWorkspace]);
+
+  useEffect(() => {
+    if (isLiveMode) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // Ignore storage quota issues in demo mode
     }
-  }, [state]);
+  }, [isLiveMode, state]);
 
   const notify = useCallback((tone: ToastNotice['tone'], message: string) => {
     const id = makeId('TST');
@@ -1302,6 +1339,21 @@ export function useHubStore() {
         notify('error', 'Enter a valid member email address.');
         return;
       }
+      if (isLiveMode) {
+        void callAuthenticatedAdminApi('/api/v1/workspace/members', 'POST', {
+          name: name.trim(),
+          email: norm,
+          role,
+        }).then((res) => {
+          if (!res.ok) {
+            notify('error', String((res.data as { error?: string }).error || 'Could not add member to Supabase.'));
+            return;
+          }
+          notify('success', `${name.trim()} (${norm}) saved to Supabase organization as ${role}.`);
+          void refreshLiveWorkspace();
+        });
+        return;
+      }
       const id = makeId('MEM');
       const now = new Date().toISOString();
       setState((prev) => ({
@@ -1329,7 +1381,7 @@ export function useHubStore() {
       }));
       notify('success', `${name.trim()} added as ${role}.`);
     },
-    [activeMember?.role, can, notify]
+    [activeMember?.role, can, isLiveMode, notify, refreshLiveWorkspace]
   );
 
   const updateMemberRoleOrPermission = useCallback(
@@ -1351,13 +1403,30 @@ export function useHubStore() {
         notify('error', 'Only an Owner can modify another Owner.');
         return;
       }
+      const nextOverrides = updates.permissionOverride
+        ? { ...target.permissionOverrides, [updates.permissionOverride.key]: updates.permissionOverride.value }
+        : target.permissionOverrides;
+
+      if (isLiveMode) {
+        void callAuthenticatedAdminApi(`/api/v1/workspace/members/${encodeURIComponent(memberId)}`, 'PATCH', {
+          role: updates.role,
+          active: updates.active,
+          permissionOverrides: updates.permissionOverride ? nextOverrides : undefined,
+        }).then((res) => {
+          if (!res.ok) {
+            notify('error', String((res.data as { error?: string }).error || 'Failed to update member in Supabase.'));
+            return;
+          }
+          notify('success', `Saved permissions for ${target.name} in Supabase.`);
+          void refreshLiveWorkspace();
+        });
+        return;
+      }
+
       setState((prev) => ({
         ...prev,
         members: prev.members.map((m) => {
           if (m.id !== memberId) return m;
-          const nextOverrides = updates.permissionOverride
-            ? { ...m.permissionOverrides, [updates.permissionOverride.key]: updates.permissionOverride.value }
-            : m.permissionOverrides;
           return {
             ...m,
             role: updates.role ?? m.role,
@@ -1375,7 +1444,7 @@ export function useHubStore() {
       }));
       notify('success', `Updated permissions for ${target.name}.`);
     },
-    [activeMember?.role, can, notify, state.members]
+    [activeMember?.role, can, isLiveMode, notify, refreshLiveWorkspace, state.members]
   );
 
   const updateAiAndSafetySettings = useCallback(
@@ -1391,6 +1460,17 @@ export function useHubStore() {
           return;
         }
       }
+      if (isLiveMode) {
+        void callAuthenticatedAdminApi('/api/v1/workspace/settings', 'PATCH', patch).then((res) => {
+          if (!res.ok) {
+            notify('error', String((res.data as { error?: string }).error || 'Failed to save settings to Supabase.'));
+            return;
+          }
+          notify('success', 'Settings saved to Supabase.');
+          void refreshLiveWorkspace();
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         settings: { ...prev.settings, ...patch },
@@ -1404,13 +1484,35 @@ export function useHubStore() {
       }));
       notify('success', 'Settings updated.');
     },
-    [can, notify, state.settings.blockPaidModelFallback]
+    [can, isLiveMode, notify, refreshLiveWorkspace, state.settings.blockPaidModelFallback]
   );
 
   const addOrSwitchSenderProfile = useCallback(
     (action: { type: 'set_default'; id: string } | { type: 'add'; profile: Omit<SenderProfile, 'id' | 'createdAt' | 'isDefault'> }) => {
       if (!can('manage_models_and_tokens')) {
         notify('error', 'Your role cannot change sender profiles.');
+        return;
+      }
+      if (isLiveMode) {
+        if (action.type === 'set_default') {
+          void callAuthenticatedAdminApi(`/api/v1/workspace/sender-profiles/${encodeURIComponent(action.id)}/default`, 'POST').then((res) => {
+            if (!res.ok) {
+              notify('error', String((res.data as { error?: string }).error || 'Failed to switch default sender.'));
+              return;
+            }
+            notify('success', 'Default sender switched in Supabase.');
+            void refreshLiveWorkspace();
+          });
+        } else {
+          void callAuthenticatedAdminApi('/api/v1/workspace/sender-profiles', 'POST', action.profile).then((res) => {
+            if (!res.ok) {
+              notify('error', String((res.data as { error?: string }).error || 'Failed to add sender profile.'));
+              return;
+            }
+            notify('success', `Sender profile "${action.profile.label}" saved to Supabase.`);
+            void refreshLiveWorkspace();
+          });
+        }
         return;
       }
       if (action.type === 'set_default') {
@@ -1448,7 +1550,7 @@ export function useHubStore() {
         notify('success', `Sender profile "${action.profile.label}" added.`);
       }
     },
-    [can, notify]
+    [can, isLiveMode, notify, refreshLiveWorkspace]
   );
 
   const rotateServiceToken = useCallback(
@@ -1664,6 +1766,11 @@ export function useHubStore() {
 
   return {
     state,
+    isLiveMode,
+    liveLoading,
+    liveError,
+    needsMigration,
+    refreshLiveWorkspace,
     activeMember,
     can,
     toasts,

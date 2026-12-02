@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, CheckCircle2, Lock, ShieldAlert } from 'lucide-react';
 import type { HubStore } from '../demo/useHubStore';
+import { fetchLivePublicFeedback, getApiBaseUrl, postLivePublicFeedback } from '../lib/apiClient';
 
 interface PublicFeedbackPageProps {
   store: HubStore;
   token: string;
+  standalonePublicRoute?: boolean;
   onExitPreview: () => void;
 }
 
@@ -27,13 +29,23 @@ const RATING_LABELS: { value: 1 | 2 | 3 | 4 | 5; label: string }[] = [
   { value: 5, label: 'Very satisfied' },
 ];
 
-export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedbackPageProps) {
+export function PublicFeedbackPage({
+  store,
+  token,
+  standalonePublicRoute = false,
+  onExitPreview,
+}: PublicFeedbackPageProps) {
   const { state } = store;
+  const isLiveBackendToken = Boolean(getApiBaseUrl()) && !token.startsWith('fbk_demo_');
   const inv = state.invitations.find((i) => i.feedbackToken === token);
   const existingSubmission = inv
     ? state.feedbackResponses.find((r) => r.invitationId === inv.id && r.source === 'native_form')
     : undefined;
-  const isExpired = !inv || inv.revoked || new Date(inv.expiresAt).getTime() < Date.now();
+  const [liveInvalid, setLiveInvalid] = useState(false);
+  const [liveLoading, setLiveLoading] = useState(isLiveBackendToken);
+  const isExpired = isLiveBackendToken
+    ? liveInvalid
+    : !inv || inv.revoked || new Date(inv.expiresAt).getTime() < Date.now();
   const activeTemplate = state.templates[0];
 
   const [ratingChoice, setRatingChoice] = useState<string>('');
@@ -44,13 +56,31 @@ export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedba
   const [followUpConsent, setFollowUpConsent] = useState<'yes' | 'no' | 'unset'>('unset');
   const [contactEmail, setContactEmail] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [submittedId, setSubmittedId] = useState<string | null>(existingSubmission?.id ?? null);
+
+  useEffect(() => {
+    if (!isLiveBackendToken) return;
+    let cancelled = false;
+    void fetchLivePublicFeedback(token).then((res) => {
+      if (cancelled) return;
+      setLiveLoading(false);
+      if (!res || !res.ok) {
+        setLiveInvalid(true);
+      } else if (res.data?.alreadySubmitted) {
+        setSubmittedId('ALREADY_RECORDED');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveBackendToken, token]);
 
   const toggleArea = (area: string) => {
     setAreas((prev) => (prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area]));
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     if (!ratingChoice) {
@@ -58,9 +88,33 @@ export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedba
       return;
     }
     const isUnrated = ratingChoice === 'not_used_enough';
+    const numericRating = isUnrated ? null : (Number(ratingChoice) as 1 | 2 | 3 | 4 | 5);
+
+    if (isLiveBackendToken) {
+      setSubmitting(true);
+      try {
+        const res = await postLivePublicFeedback(token, {
+          satisfactionRating: numericRating,
+          whatsWorking: workingWell,
+          difficulties,
+          featureRequests,
+          improvementAreas: areas,
+          followUpConsent: followUpConsent === 'yes',
+        });
+        if (!res || !res.ok) {
+          setErrorMsg(res?.data?.error ?? 'Could not save your feedback. Please try again.');
+          return;
+        }
+        setSubmittedId(res.data.responseId ?? 'SAVED');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const result = store.submitPublicFeedback({
       feedbackToken: token,
-      satisfactionRating: isUnrated ? null : (Number(ratingChoice) as 1 | 2 | 3 | 4 | 5),
+      satisfactionRating: numericRating,
       unratedReason: isUnrated ? 'not_used_enough' : null,
       workingWell,
       difficulties,
@@ -78,23 +132,24 @@ export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedba
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Phase 1 Demo Preview Return Strip (absent in standalone public deployment) */}
-      <div className="bg-slate-900 text-slate-100 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-amber-300">PUBLIC FORM PREVIEW (DEMO)</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono text-slate-300">/feedback/{token}</span>
-          <span aria-hidden="true">·</span>
-          <span className="text-slate-300">Zero PII in URL · Independent of local n8n</span>
+      {!standalonePublicRoute && (
+        <div className="bg-slate-900 text-slate-100 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-amber-300">PUBLIC FORM PREVIEW</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-slate-300">/feedback/{token}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-slate-300">Zero PII in URL · Independent of local n8n</span>
+          </div>
+          <button
+            onClick={onExitPreview}
+            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-white inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Return to Admin Dashboard
+          </button>
         </div>
-        <button
-          onClick={onExitPreview}
-          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-white inline-flex items-center gap-1 whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Return to Admin Dashboard
-        </button>
-      </div>
+      )}
 
       {/* Isolated Mobile-Friendly Customer Form (Zero Admin Nav, Zero Customer PII Exposed) */}
       <main className="flex-1 flex items-start justify-center px-4 py-10">
@@ -126,7 +181,9 @@ export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedba
             </p>
           </header>
 
-          {isExpired ? (
+          {liveLoading ? (
+            <div className="p-6 text-center text-xs text-slate-500">Verifying secure feedback link…</div>
+          ) : isExpired ? (
             <div className="p-5 bg-amber-50 border border-amber-200 rounded-lg space-y-2 text-sm text-amber-950">
               <div className="flex items-center gap-2 font-semibold">
                 <ShieldAlert className="w-5 h-5 text-amber-700" />
@@ -145,17 +202,19 @@ export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedba
                 Your response has been saved (<span className="font-mono">{submittedId}</span>) and delivered directly
                 to the product team. We read every submission to improve Convert to App (PWA).
               </p>
-              <div className="pt-2">
-                <button
-                  onClick={onExitPreview}
-                  className="px-4 py-2 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-                >
-                  Inspect Saved Response in Admin Dashboard
-                </button>
-              </div>
+              {!standalonePublicRoute && (
+                <div className="pt-2">
+                  <button
+                    onClick={onExitPreview}
+                    className="px-4 py-2 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                  >
+                    Inspect Saved Response in Admin Dashboard
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-6 text-sm">
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6 text-sm">
               {errorMsg && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-800 font-medium">
                   {errorMsg}
@@ -331,9 +390,10 @@ export function PublicFeedbackPage({ store, token, onExitPreview }: PublicFeedba
                 </span>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 transition-colors"
+                  disabled={submitting}
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-50 transition-colors"
                 >
-                  Submit Feedback
+                  {submitting ? 'Submitting…' : 'Submit Feedback'}
                 </button>
               </div>
             </form>

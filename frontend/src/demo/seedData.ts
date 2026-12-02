@@ -29,7 +29,7 @@ export function createInitialDemoState(): HubState {
     {
       id: 'MEM-01',
       name: 'Pratyoosh Bhatia',
-      email: 'owner@demo-workspace.example',
+      email: 'pratyooshbhatia@gmail.com',
       role: 'OWNER',
       active: true,
       addedAt: '2026-10-01T08:00:00Z',
@@ -38,12 +38,12 @@ export function createInitialDemoState(): HubState {
     },
     {
       id: 'MEM-02',
-      name: 'Ananya Verma',
-      email: 'ananya.ops@demo-workspace.example',
+      name: 'Aditya',
+      email: 'aleaditya2008@gmail.com',
       role: 'ADMIN',
       active: true,
-      addedAt: '2026-10-12T10:30:00Z',
-      lastActiveAt: '2026-12-01T18:45:00Z',
+      addedAt: '2026-12-02T03:06:00Z',
+      lastActiveAt: '2026-12-02T03:06:00Z',
       permissionOverrides: {},
     },
     {

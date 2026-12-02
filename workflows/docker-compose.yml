@@ -1,0 +1,33 @@
+# Local Docker n8n Community Edition (₹0 Free Self-Hosted — Dev & Testing)
+# Usage:
+#   cd workflows
+#   docker compose up -d
+# Open http://localhost:5678 in your browser.
+# Workflows remain 100% portable to a self-hosted VPS or n8n Cloud later.
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: pwa-feedback-hub-n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=${TZ:-Asia/Kolkata}
+      - TZ=${TZ:-Asia/Kolkata}
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+      # Point to your Render Free backend URL (or http://host.docker.internal:4000 during local dev)
+      - FEEDBACK_HUB_BACKEND_URL=${FEEDBACK_HUB_BACKEND_URL:-http://host.docker.internal:4000}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./local-backups:/files/backups
+
+volumes:
+  n8n_data:

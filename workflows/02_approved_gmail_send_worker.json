@@ -1,0 +1,96 @@
+{
+  "name": "02 - Approved Gmail Send Worker (Send-Only OAuth2)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "schedule-worker",
+      "name": "Every 5 Minutes (Paused by Default)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+        }
+      }
+    },
+    {
+      "id": "lease-job",
+      "name": "Lease 1 Approved Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/send-worker/lease",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workerId\": \"local-n8n-ce\", \"batchSize\": 1 }",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "split-jobs",
+      "name": "Split Leased Jobs",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [660, 300],
+      "parameters": {
+        "fieldToSplitOut": "leased"
+      }
+    },
+    {
+      "id": "send-gmail",
+      "name": "Gmail Send-Only OAuth2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [900, 300],
+      "continueOnFail": true,
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.bodyText }}"
+      }
+    },
+    {
+      "id": "report-outcome",
+      "name": "Report Delivery Outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1160, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/send-worker/report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ attemptId: $('Split Leased Jobs').item.json.attemptId, outcome: $json.id ? 'SENT' : ($json.error?.code === 'ETIMEDOUT' ? 'DELIVERY_UNKNOWN' : 'FAILED_SAFE'), gmailMessageId: $json.id || null, gmailThreadId: $json.threadId || null, errorMessage: $json.error?.message || null }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes (Paused by Default)": {
+      "main": [[{ "node": "Lease 1 Approved Draft", "type": "main", "index": 0 }]]
+    },
+    "Lease 1 Approved Draft": {
+      "main": [[{ "node": "Split Leased Jobs", "type": "main", "index": 0 }]]
+    },
+    "Split Leased Jobs": {
+      "main": [[{ "node": "Gmail Send-Only OAuth2", "type": "main", "index": 0 }]]
+    },
+    "Gmail Send-Only OAuth2": {
+      "main": [[{ "node": "Report Delivery Outcome", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

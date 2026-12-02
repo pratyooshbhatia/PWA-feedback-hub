@@ -112,7 +112,8 @@ export async function verifySupabaseUserToken(
 }
 
 /**
- * Server-side Express middleware enforcing JWKS-verified Supabase Auth + explicit admin email allowlist.
+ * Server-side Express middleware enforcing JWKS-verified Supabase Auth + workspace authorization.
+ * Authorizes users listed in ADMIN_ALLOWLIST_EMAILS OR present as active members in public.workspace_members.
  */
 export function requireAdminAuth(config: BackendEnvConfig = loadBackendEnv()) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -128,12 +129,26 @@ export function requireAdminAuth(config: BackendEnvConfig = loadBackendEnv()) {
       return;
     }
 
-    // Fail closed if admin allowlist is unset or does not include the verified user
-    if (
-      config.supabase.adminAllowlistEmails.length === 0 ||
-      !config.supabase.adminAllowlistEmails.includes(verified.email)
-    ) {
-      res.status(403).json({ error: 'Account is not authorized for admin workspace access.' });
+    const inEnvAllowlist = config.supabase.adminAllowlistEmails.includes(verified.email);
+    let inActiveWorkspace = false;
+
+    if (!inEnvAllowlist) {
+      const admin = getSupabaseAdminClient(config);
+      if (admin) {
+        const { data } = await admin
+          .from('workspace_members')
+          .select('id, active')
+          .ilike('email', verified.email)
+          .eq('active', true)
+          .maybeSingle();
+        inActiveWorkspace = Boolean(data?.active);
+      }
+    }
+
+    if (!inEnvAllowlist && !inActiveWorkspace) {
+      res.status(403).json({
+        error: 'Account is not authorized for this workspace. Ask an Owner or Admin to add your email in Settings → Team & RBAC.',
+      });
       return;
     }
 

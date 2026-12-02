@@ -25,6 +25,9 @@ export interface WorkspaceMember {
 }
 
 export type NormalizedInstallStatus = 'ACTIVE' | 'REMOVED' | 'UNKNOWN';
+export type InstallationStatus = 'LIVE' | 'INSTALLED' | 'REMOVED' | 'UNKNOWN';
+export type EmailTonePreference = 'calm_founder' | 'neutral-friendly' | 'concise-direct' | 'warm-consultative';
+export type ServiceTokenScope = 'n8n_sync' | 'n8n_send_worker' | 'n8n_backup' | 'n8n_v2_reply_sync';
 export type ContactPermissionState = 'VERIFIED_FEEDBACK' | 'VERIFIED_ALL' | 'UNKNOWN' | 'DENIED';
 export type ResearchStatus = 'NOT_STARTED' | 'RESEARCHED' | 'FAILED_FALLBACK' | 'BLOCKED_URL';
 export type ConfidenceLevel = 'high' | 'medium' | 'low';

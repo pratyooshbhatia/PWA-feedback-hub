@@ -1,26 +1,67 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { OptOutScope } from '../../../shared/types';
 import type { HubStore } from '../demo/useHubStore';
+import { fetchLivePublicUnsubscribe, getApiBaseUrl, postLivePublicUnsubscribe } from '../lib/apiClient';
 
 interface PublicUnsubscribePageProps {
   store: HubStore;
   token: string;
+  standalonePublicRoute?: boolean;
   onExitPreview: () => void;
 }
 
-export function PublicUnsubscribePage({ store, token, onExitPreview }: PublicUnsubscribePageProps) {
+export function PublicUnsubscribePage({
+  store,
+  token,
+  standalonePublicRoute = false,
+  onExitPreview,
+}: PublicUnsubscribePageProps) {
   const { state } = store;
+  const isLiveBackendToken = Boolean(getApiBaseUrl()) && !token.startsWith('uns_demo_');
   const inv = state.invitations.find((i) => i.unsubscribeToken === token);
-  const isExpired = !inv || inv.revoked || new Date(inv.expiresAt).getTime() < Date.now();
+  const [liveInvalid, setLiveInvalid] = useState(false);
+  const [liveLoading, setLiveLoading] = useState(isLiveBackendToken);
+  const isExpired = isLiveBackendToken
+    ? liveInvalid
+    : !inv || inv.revoked || new Date(inv.expiresAt).getTime() < Date.now();
 
   const [scope, setScope] = useState<OptOutScope>('feedback');
   const [confirmed, setConfirmed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleConfirm = (e: FormEvent) => {
+  useEffect(() => {
+    if (!isLiveBackendToken) return;
+    let cancelled = false;
+    void fetchLivePublicUnsubscribe(token).then((res) => {
+      if (cancelled) return;
+      setLiveLoading(false);
+      if (!res || !res.ok) setLiveInvalid(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveBackendToken, token]);
+
+  const handleConfirm = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (isLiveBackendToken) {
+      setSubmitting(true);
+      try {
+        const res = await postLivePublicUnsubscribe(token, scope);
+        if (!res || !res.ok) {
+          setErrorMsg(res?.data?.error ?? 'Could not update your preferences.');
+          return;
+        }
+        setConfirmed(true);
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const result = store.confirmPublicOptOut(token, scope);
     if (!result.ok) {
       setErrorMsg(result.error ?? 'Could not update your preferences.');
@@ -31,23 +72,24 @@ export function PublicUnsubscribePage({ store, token, onExitPreview }: PublicUns
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Phase 1 Demo Preview Return Strip */}
-      <div className="bg-slate-900 text-slate-100 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-amber-300">PUBLIC UNSUBSCRIBE PREVIEW (DEMO)</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono text-slate-300">/unsubscribe/{token}</span>
-          <span aria-hidden="true">·</span>
-          <span className="text-slate-300">Scanner-Safe Read-Only GET · Explicit POST Confirmation</span>
+      {!standalonePublicRoute && (
+        <div className="bg-slate-900 text-slate-100 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-amber-300">PUBLIC UNSUBSCRIBE PREVIEW</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-slate-300">/unsubscribe/{token}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-slate-300">Scanner-Safe Read-Only GET · Explicit POST Confirmation</span>
+          </div>
+          <button
+            onClick={onExitPreview}
+            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-white inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Return to Admin Dashboard
+          </button>
         </div>
-        <button
-          onClick={onExitPreview}
-          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-white inline-flex items-center gap-1 whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Return to Admin Dashboard
-        </button>
-      </div>
+      )}
 
       <main className="flex-1 flex items-start justify-center px-4 py-12">
         <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
@@ -60,7 +102,9 @@ export function PublicUnsubscribePage({ store, token, onExitPreview }: PublicUns
             </p>
           </header>
 
-          {isExpired ? (
+          {liveLoading ? (
+            <div className="p-6 text-center text-xs text-slate-500">Checking preference link…</div>
+          ) : isExpired ? (
             <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5 text-xs text-amber-950">
               <div className="flex items-center gap-2 font-semibold text-sm">
                 <ShieldAlert className="w-4 h-4 text-amber-700" />
@@ -86,15 +130,17 @@ export function PublicUnsubscribePage({ store, token, onExitPreview }: PublicUns
                 </strong>
                 . Any queued or approved emails matching this scope have been automatically blocked.
               </p>
-              <button
-                onClick={onExitPreview}
-                className="px-4 py-2 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-              >
-                Verify in Suppression &amp; Opt-outs Dashboard
-              </button>
+              {!standalonePublicRoute && (
+                <button
+                  onClick={onExitPreview}
+                  className="px-4 py-2 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                >
+                  Verify in Suppression &amp; Opt-outs Dashboard
+                </button>
+              )}
             </div>
           ) : (
-            <form onSubmit={handleConfirm} className="space-y-5 text-sm">
+            <form onSubmit={(e) => void handleConfirm(e)} className="space-y-5 text-sm">
               {errorMsg && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-800">{errorMsg}</div>
               )}
@@ -153,9 +199,10 @@ export function PublicUnsubscribePage({ store, token, onExitPreview }: PublicUns
                 </span>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 whitespace-nowrap"
+                  disabled={submitting}
+                  className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                 >
-                  Confirm Unsubscribe
+                  {submitting ? 'Updating…' : 'Confirm Unsubscribe'}
                 </button>
               </div>
             </form>

@@ -1,0 +1,38 @@
+{
+  "name": "04 - [DISABLED BY DEFAULT - v2 OPTIONAL] Thread-Scoped Gmail Reply Sync",
+  "active": false,
+  "nodes": [
+    {
+      "id": "manual-only",
+      "name": "Manual Trigger (Keep Inactive Until v2 Approved)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [220, 300],
+      "parameters": {}
+    },
+    {
+      "id": "ingest-reply",
+      "name": "POST /api/v1/n8n/v2/ingest-thread-reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [560, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/v2/ingest-thread-reply",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ gmailThreadId: $json.threadId, gmailMessageId: $json.id, replyText: $json.snippet }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger (Keep Inactive Until v2 Approved)": {
+      "main": [[{ "node": "POST /api/v1/n8n/v2/ingest-thread-reply", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "03 - Scheduled Database Backup (PWA Feedback Hub)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "daily-backup-cron",
+      "name": "Daily Backup (02:30)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "30 2 * * *" }]
+        }
+      }
+    },
+    {
+      "id": "trigger-backup",
+      "name": "POST /api/v1/n8n/backups/run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/backups/run",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily Backup (02:30)": {
+      "main": [[{ "node": "POST /api/v1/n8n/backups/run", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
