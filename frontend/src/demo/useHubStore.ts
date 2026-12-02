@@ -34,7 +34,11 @@ import type {
   WorkspaceRole,
 } from '../../../shared/types';
 import { callAuthenticatedAdminApi } from '../lib/apiClient';
-import { mapLiveBootstrapToHubState, type LiveBootstrapResponse } from '../lib/liveWorkspaceMapper';
+import {
+  createEmptyLiveHubState,
+  mapLiveBootstrapToHubState,
+  type LiveBootstrapResponse,
+} from '../lib/liveWorkspaceMapper';
 import { createInitialDemoState } from './seedData';
 
 const STORAGE_KEY = 'pwa_feedback_hub_demo_state_v2';
@@ -70,7 +74,9 @@ function makeId(prefix: string): string {
 
 export function useHubStore(options: HubStoreOptions = {}) {
   const isLiveMode = Boolean(options.liveMode);
-  const [state, setState] = useState<HubState>(() => loadPersistedState());
+  const [state, setState] = useState<HubState>(() =>
+    isLiveMode ? createEmptyLiveHubState() : loadPersistedState()
+  );
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -83,8 +89,12 @@ export function useHubStore(options: HubStoreOptions = {}) {
     const res = await callAuthenticatedAdminApi<LiveBootstrapResponse>('/api/v1/workspace/bootstrap', 'GET');
     setLiveLoading(false);
     if (!res.ok || !res.data?.ok) {
-      setLiveError(res.data?.error || `Failed to load live workspace (HTTP ${res.status}).`);
+      const baseErr = res.data?.error || `Failed to load live workspace (HTTP ${res.status}).`;
+      const detail =
+        res.data?.details && !baseErr.includes(res.data.details) ? ` Details: ${res.data.details}` : '';
+      setLiveError(`${baseErr}${detail}`);
       setNeedsMigration(Boolean(res.data?.needsMigration));
+      setState(createEmptyLiveHubState());
       return;
     }
     setNeedsMigration(false);
@@ -93,6 +103,7 @@ export function useHubStore(options: HubStoreOptions = {}) {
 
   useEffect(() => {
     if (isLiveMode) {
+      setState(createEmptyLiveHubState());
       void refreshLiveWorkspace();
     } else {
       setLiveError(null);

@@ -76,11 +76,20 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         .order('added_at', { ascending: true });
 
       if (membersErr) {
+        const errCode = membersErr.code || 'UNKNOWN';
+        const errMsg = membersErr.message || 'Unknown Supabase query error';
+        const isMissingTable =
+          errCode === '42P01' ||
+          errCode === 'PGRST205' ||
+          /does not exist|schema cache|relation .*workspace_members/i.test(errMsg);
+
         res.status(503).json({
-          error:
-            'Supabase tables are not initialized yet. Run /backend/supabase/migrations/0001_initial_schema.sql in your Supabase SQL Editor.',
-          details: membersErr.message,
-          needsMigration: true,
+          error: isMissingTable
+            ? `Supabase tables are not visible yet (${errCode}: ${errMsg}). Run backend/supabase/migrations/0001_initial_schema.sql (and NOTIFY pgrst, 'reload schema';) in the same Supabase project configured on Render.`
+            : `Supabase database query failed (${errCode}): ${errMsg}. Verify SUPABASE_SECRET_KEY and VITE_SUPABASE_URL on Render belong to the same Supabase project.`,
+          details: errMsg,
+          code: errCode,
+          needsMigration: isMissingTable,
         });
         return;
       }

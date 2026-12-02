@@ -490,3 +490,6 @@ create policy "backups_owner_only" on public.backup_snapshots
 -- Note: Public Feedback Form & Unsubscribe routes run exclusively through the Express backend
 -- using SUPABASE_SECRET_KEY after validating SHA-256 hashed opaque tokens, so anon/public
 -- Supabase clients have ZERO direct table access.
+
+-- Ensure Supabase PostgREST reloads its schema cache immediately after migration
+notify pgrst, 'reload schema';

@@ -17,6 +17,8 @@ import { createInitialDemoState } from '../demo/seedData';
 export interface LiveBootstrapResponse {
   ok?: boolean;
   error?: string;
+  details?: string;
+  code?: string;
   needsMigration?: boolean;
   activeMemberId?: string;
   tables?: {
@@ -29,6 +31,34 @@ export interface LiveBootstrapResponse {
     suppressions?: Array<Record<string, unknown>>;
     backups?: Array<Record<string, unknown>>;
     auditEvents?: Array<Record<string, unknown>>;
+  };
+}
+
+/**
+ * Clean empty live workspace state (zero fictional demo customers/campaigns/metrics)
+ * used while Live Mode is hydrating or recovering from a backend connection error.
+ */
+export function createEmptyLiveHubState(): HubState {
+  const baseline = createInitialDemoState();
+  return {
+    ...baseline,
+    customers: [],
+    researchResults: [],
+    campaigns: [],
+    invitations: [],
+    drafts: [],
+    sendAttempts: [],
+    feedbackResponses: [],
+    backlogItems: [],
+    suppressions: [],
+    backups: [],
+    auditEvents: [],
+    serviceTokens: [],
+    settings: {
+      ...baseline.settings,
+      lastScheduledBackupMissed: false,
+      tokensUsedToday: 0,
+    },
   };
 }
 
