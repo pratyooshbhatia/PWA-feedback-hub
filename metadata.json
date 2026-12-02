@@ -1,0 +1,6 @@
+{
+  "name": "PWA Feedback Hub",
+  "description": "Internal customer outreach, human-reviewed personalized email workflow, native feedback form, opt-out suppression, and product insights dashboard for Convert to App (PWA) on Wix.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

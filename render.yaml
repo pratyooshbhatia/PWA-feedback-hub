@@ -1,0 +1,40 @@
+# Render Blueprint (Free Tier Development & Testing)
+# Frontend is recommended on Cloudflare Pages (commercial-friendly free static hosting),
+# while this blueprint provisions the stateless Node.js + Express backend on Render Free.
+services:
+  - type: web
+    name: pwa-feedback-hub-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npx tsx backend/src/server.ts
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PRODUCTION_SENDING_ENABLED
+        value: "false"
+      - key: TEST_MODE_DEFAULT
+        value: "true"
+      - key: BLOCK_PAID_MODEL_FALLBACK
+        value: "true"
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_JWKS_URL
+        sync: false
+      - key: SUPABASE_DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_ALLOWLIST_EMAILS
+        sync: false

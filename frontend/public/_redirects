@@ -1,0 +1,2 @@
+# Cloudflare Pages SPA fallback routing (also copy to dist/_redirects during Cloudflare Pages deploy)
+/*    /index.html   200
