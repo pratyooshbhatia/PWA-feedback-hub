@@ -108,6 +108,8 @@ export async function callAuthenticatedAdminApi<T = Record<string, unknown>>(
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const base = getApiBaseUrl();
   const authHeaders = await getAdminAuthHeaders();
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 55_000);
   try {
     const res = await fetch(`${base}${path}`, {
       method,
@@ -116,14 +118,22 @@ export async function callAuthenticatedAdminApi<T = Record<string, unknown>>(
         ...authHeaders,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
     });
     const data = (await res.json().catch(() => ({}))) as T;
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    const message = isAbort
+      ? `Backend (${base || origin}) timed out after 55s while waking from Render Free sleep. Click Retry Sync.`
+      : `Unable to reach backend API (${base || origin}). Confirm CORS_ALLOWED_ORIGINS on Render includes ${origin} (no trailing slash) and that Render is awake.`;
     return {
       ok: false,
       status: 0,
-      data: { error: err instanceof Error ? err.message : 'Network error reaching backend API.' } as T,
+      data: { error: message } as T,
     };
+  } finally {
+    window.clearTimeout(timer);
   }
 }

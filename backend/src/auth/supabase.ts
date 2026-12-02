@@ -79,6 +79,7 @@ export async function verifySupabaseUserToken(
       const { payload }: { payload: JWTPayload } = await jwtVerify(token, JWKS, {
         issuer: `${url}/auth/v1`,
         audience: 'authenticated',
+        clockTolerance: 5,
       });
       const email = typeof payload.email === 'string' ? payload.email.toLowerCase() : '';
       const sub = typeof payload.sub === 'string' ? payload.sub : '';
@@ -89,23 +90,30 @@ export async function verifySupabaseUserToken(
         role: typeof payload.role === 'string' ? payload.role : 'authenticated',
         verificationMethod: 'jwks_asymmetric',
       };
-    } catch {
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? (err instanceof Error ? err.name : 'JWKS_ERROR');
+      console.warn(`[auth] JWKS verification rejected token (${code})`);
       return null;
     }
   }
 
   // Backward-compatible fallback for legacy HS256 user tokens via server-side Supabase Auth API
   if (alg === 'HS256') {
-    const admin = getSupabaseAdminClient(config);
-    if (!admin) return null;
-    const { data, error } = await admin.auth.getUser(token);
-    if (error || !data.user?.email) return null;
-    return {
-      sub: data.user.id,
-      email: data.user.email.toLowerCase(),
-      role: data.user.role ?? 'authenticated',
-      verificationMethod: 'supabase_get_user_legacy',
-    };
+    try {
+      const admin = getSupabaseAdminClient(config);
+      if (!admin) return null;
+      const { data, error } = await admin.auth.getUser(token);
+      if (error || !data.user?.email) return null;
+      return {
+        sub: data.user.id,
+        email: data.user.email.toLowerCase(),
+        role: data.user.role ?? 'authenticated',
+        verificationMethod: 'supabase_get_user_legacy',
+      };
+    } catch (err) {
+      console.warn('[auth] Legacy Supabase getUser check failed:', err instanceof Error ? err.message : 'unknown');
+      return null;
+    }
   }
 
   return null;
@@ -117,42 +125,49 @@ export async function verifySupabaseUserToken(
  */
 export function requireAdminAuth(config: BackendEnvConfig = loadBackendEnv()) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Missing Authorization Bearer token.' });
-      return;
-    }
-    const token = authHeader.slice('Bearer '.length).trim();
-    const verified = await verifySupabaseUserToken(token, config);
-    if (!verified) {
-      res.status(401).json({ error: 'Invalid or expired authentication token.' });
-      return;
-    }
-
-    const inEnvAllowlist = config.supabase.adminAllowlistEmails.includes(verified.email);
-    let inActiveWorkspace = false;
-
-    if (!inEnvAllowlist) {
-      const admin = getSupabaseAdminClient(config);
-      if (admin) {
-        const { data } = await admin
-          .from('workspace_members')
-          .select('id, active')
-          .ilike('email', verified.email)
-          .eq('active', true)
-          .maybeSingle();
-        inActiveWorkspace = Boolean(data?.active);
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        res.status(401).json({ error: 'Missing Authorization Bearer token.' });
+        return;
       }
-    }
+      const token = authHeader.slice('Bearer '.length).trim();
+      const verified = await verifySupabaseUserToken(token, config);
+      if (!verified) {
+        res.status(401).json({ error: 'Invalid or expired authentication token.' });
+        return;
+      }
 
-    if (!inEnvAllowlist && !inActiveWorkspace) {
-      res.status(403).json({
-        error: 'Account is not authorized for this workspace. Ask an Owner or Admin to add your email in Settings → Team & RBAC.',
+      const inEnvAllowlist = config.supabase.adminAllowlistEmails.includes(verified.email);
+      let inActiveWorkspace = false;
+
+      if (!inEnvAllowlist) {
+        const admin = getSupabaseAdminClient(config);
+        if (admin) {
+          const { data } = await admin
+            .from('workspace_members')
+            .select('id, active')
+            .ilike('email', verified.email)
+            .eq('active', true)
+            .maybeSingle();
+          inActiveWorkspace = Boolean(data?.active);
+        }
+      }
+
+      if (!inEnvAllowlist && !inActiveWorkspace) {
+        res.status(403).json({
+          error:
+            'Account is not authorized for this workspace. Ask an Owner or Admin to add your email in Settings → Team & RBAC.',
+        });
+        return;
+      }
+
+      req.adminUser = verified;
+      next();
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'Authentication service temporarily unavailable.',
       });
-      return;
     }
-
-    req.adminUser = verified;
-    next();
   };
 }

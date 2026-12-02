@@ -23,6 +23,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Idempotency-Key');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Max-Age', '600');
   }
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -87,6 +88,7 @@ app.get('/api/health', rateLimit(60, 60_000), (_req: Request, res: Response) => 
       geminiConfigured: envConfig.geminiConfigured,
       sanitizedSheetConfigured: envConfig.sanitizedSheetConfigured,
       n8nBridgeConfigured: envConfig.n8nBridgeConfigured,
+      corsAllowedOrigins: envConfig.corsAllowedOrigins,
     },
     freeTierModels: GEMINI_MODEL_CATALOG.filter((m) => m.tier === 'free_eligible').map((m) => m.id),
   });
@@ -121,6 +123,13 @@ app.use('/api/v1/n8n', rateLimit(60, 60_000), createN8nRoutes(envConfig));
 
 // Phases 2–4 & 7: JWKS-authenticated & RBAC-gated admin API routes
 app.use('/api/v1', rateLimit(60, 60_000), createAdminRoutes(envConfig));
+
+// Global JSON error handler so malformed JSON or unexpected throws never return unheaded HTML 500s
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 500;
+  const message = err instanceof Error ? err.message : 'Unexpected backend server error.';
+  res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+});
 
 const isDirectBackendEntry =
   Boolean(process.argv[1]) &&

@@ -141,10 +141,31 @@ export function loadBackendEnv(env: Record<string, string | undefined> = process
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 
-  const corsAllowedOrigins = (env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
+  const normalizeOrigin = (raw: string): string | null => {
+    const cleaned = raw.trim().replace(/^['"]+|['"]+$/g, '');
+    if (!cleaned) return null;
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return parsed.origin;
+    } catch {
+      return null;
+    }
+  };
+
+  const originSet = new Set<string>();
+  for (const entry of (env.CORS_ALLOWED_ORIGINS || '').split(',')) {
+    const normalized = normalizeOrigin(entry);
+    if (normalized) originSet.add(normalized);
+  }
+  if (env.PUBLIC_APP_URL) {
+    const publicOrigin = normalizeOrigin(env.PUBLIC_APP_URL);
+    if (publicOrigin) originSet.add(publicOrigin);
+  }
+  if (originSet.size === 0 || (env.NODE_ENV || 'development') !== 'production') {
+    originSet.add('http://localhost:3000');
+  }
+  const corsAllowedOrigins = Array.from(originSet);
 
   return {
     port: Number(env.PORT || 4000),

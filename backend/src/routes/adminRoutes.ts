@@ -199,23 +199,32 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           return;
         }
 
-        const id = `MEM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-        const { data, error } = await client
+        const { data: existing } = await client
           .from('workspace_members')
-          .upsert(
-            {
-              id,
-              name,
-              email,
-              role,
-              active: true,
-              permission_overrides: {},
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'email' }
-          )
-          .select('*')
-          .single();
+          .select('id')
+          .ilike('email', email)
+          .maybeSingle();
+
+        const { data, error } = existing?.id
+          ? await client
+              .from('workspace_members')
+              .update({ name, role, active: true, updated_at: new Date().toISOString() })
+              .eq('id', existing.id)
+              .select('*')
+              .single()
+          : await client
+              .from('workspace_members')
+              .insert({
+                id: `MEM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+                name,
+                email,
+                role,
+                active: true,
+                permission_overrides: {},
+                updated_at: new Date().toISOString(),
+              })
+              .select('*')
+              .single();
 
         if (error) throw new Error(error.message);
 
@@ -319,8 +328,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         const { data, error } = await client
           .from('workspace_settings')
-          .update(patch)
-          .eq('id', 1)
+          .upsert({ id: 1, ...patch }, { onConflict: 'id' })
           .select('*')
           .single();
 
