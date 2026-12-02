@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Download, Plus, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
+import { Download, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import {
   ALLOWLISTED_SHEET_HEADERS,
   buildSafeCsv,
   EXCLUDED_SENSITIVE_HEADERS,
   isCustomerEligible,
+  isSubscriptionExpired,
   maskEmailForRole,
   resolveGreeting,
   triggerFileDownload,
@@ -24,13 +25,15 @@ export function CustomersView({ store }: CustomersViewProps) {
   const canManage = can('manage_customers');
 
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED' | 'REMOVED' | 'DUPLICATES'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED' | 'EXPIRED' | 'REMOVED' | 'DUPLICATES'>('ALL');
   const [planFilter, setPlanFilter] = useState<string>('ALL');
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showImportModal, setShowImportModal] = useState(false);
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
   const [newSiteTitle, setNewSiteTitle] = useState('');
   const [newSiteUrl, setNewSiteUrl] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -43,6 +46,30 @@ export function CustomersView({ store }: CustomersViewProps) {
   const [authState, setAuthState] = useState<ContactPermissionState>('VERIFIED_FEEDBACK');
   const [authNewsletter, setAuthNewsletter] = useState(false);
   const [authNotes, setAuthNotes] = useState('');
+  const [savingAuth, setSavingAuth] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { mode: 'single'; customer: Customer }
+    | { mode: 'bulk'; ids: string[] }
+    | { mode: 'dedupe'; count: number }
+    | null
+  >(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
+  const duplicateExtraCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of state.customers) {
+      const email = (c.normalizedEmail || '').trim().toLowerCase();
+      const url = (c.websiteUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+      if (!email && !url) continue;
+      const key = `${email}|${url}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let extras = 0;
+    for (const count of counts.values()) {
+      if (count > 1) extras += count - 1;
+    }
+    return extras;
+  }, [state.customers]);
 
   const plans = useMemo(() => {
     const set = new Set<string>();
@@ -58,14 +85,17 @@ export function CustomersView({ store }: CustomersViewProps) {
       const elig = isCustomerEligible(c, 'FEEDBACK_OUTREACH', state.suppressions);
       if (statusFilter === 'ELIGIBLE' && !elig.eligible) return false;
       if (statusFilter === 'BLOCKED' && elig.eligible) return false;
+      if (statusFilter === 'EXPIRED' && !isSubscriptionExpired(c.expiryDate)) return false;
       if (statusFilter === 'REMOVED' && c.removalStatus !== 'REMOVED') return false;
       if (statusFilter === 'DUPLICATES' && !c.duplicateEmailGroup) return false;
       if (planFilter !== 'ALL' && c.subscriptionPlan !== planFilter) return false;
       if (!q) return true;
+      const research = state.researchResults.find((r) => r.customerId === c.id);
       const hay = [
         c.id,
         c.sourceCustomerId,
         c.websiteTitle ?? '',
+        research?.businessName ?? '',
         c.ownerName ?? '',
         canViewPii ? c.email ?? '' : '',
         c.websiteUrl ?? '',
@@ -74,7 +104,7 @@ export function CustomersView({ store }: CustomersViewProps) {
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [canViewPii, planFilter, query, state.customers, state.suppressions, statusFilter]);
+  }, [canViewPii, planFilter, query, state.customers, state.researchResults, state.suppressions, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -91,10 +121,48 @@ export function CustomersView({ store }: CustomersViewProps) {
     setAuthNotes(customer.authorization.notes);
   };
 
-  const handleSaveAuth = () => {
-    if (!authModalCustomer) return;
-    store.updateCustomerAuthorization(authModalCustomer.id, authState, authNewsletter, authNotes);
-    setAuthModalCustomer(null);
+  const handleSaveAuth = async () => {
+    if (!authModalCustomer || savingAuth) return;
+    setSavingAuth(true);
+    try {
+      const ok = await store.updateCustomerAuthorization(
+        authModalCustomer.id,
+        authState,
+        authNewsletter,
+        authNotes
+      );
+      if (ok) setAuthModalCustomer(null);
+    } finally {
+      setSavingAuth(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      if (deleteConfirm.mode === 'single') {
+        const ok = await store.deleteCustomer(deleteConfirm.customer.id);
+        if (ok) {
+          setSelectedIds((prev) => prev.filter((x) => x !== deleteConfirm.customer.id));
+          setDeleteConfirm(null);
+        }
+      } else if (deleteConfirm.mode === 'bulk') {
+        const ok = await store.bulkDeleteCustomers(deleteConfirm.ids);
+        if (ok) {
+          setSelectedIds([]);
+          setDeleteConfirm(null);
+        }
+      } else if (deleteConfirm.mode === 'dedupe') {
+        const ok = await store.deduplicateCustomers();
+        if (ok) {
+          setSelectedIds([]);
+          setDeleteConfirm(null);
+        }
+      }
+    } finally {
+      setDeletingBusy(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -132,27 +200,43 @@ export function CustomersView({ store }: CustomersViewProps) {
       ];
     });
     triggerFileDownload('pwa-feedback-hub-customers.csv', buildSafeCsv(headers, rows), 'text/csv;charset=utf-8');
+    void store.logClientAction(
+      'DATA_EXPORTED',
+      'customers',
+      `csv:${filtered.length}`,
+      `Exported ${filtered.length} customer record(s) to sanitized CSV.`
+    );
     notify('success', `Exported ${filtered.length} customers with CSV formula-injection sanitization.`);
   };
 
   const handleAddCustomer = async () => {
-    const ok = await store.addCustomer({
-      websiteTitle: newSiteTitle,
-      websiteUrl: newSiteUrl,
-      email: newEmail,
-      ownerName: newOwner,
-      subscriptionPlan: newPlan,
-      permissionState: newPerm,
-      newsletterOptIn: newNewsletter,
-      notes: newNotes,
-    });
-    if (ok) {
-      setNewSiteTitle('');
-      setNewSiteUrl('');
-      setNewEmail('');
-      setNewOwner('');
-      setNewNotes('');
-      setShowAddModal(false);
+    if (savingCustomer) return;
+    setAddError(null);
+    setSavingCustomer(true);
+    try {
+      const result = await store.addCustomer({
+        websiteTitle: newSiteTitle.trim(),
+        websiteUrl: newSiteUrl.trim(),
+        email: newEmail.trim(),
+        ownerName: newOwner.trim(),
+        subscriptionPlan: newPlan.trim() || 'Starter',
+        permissionState: newPerm,
+        newsletterOptIn: newNewsletter,
+        notes: newNotes.trim(),
+      });
+      if (result.ok) {
+        setNewSiteTitle('');
+        setNewSiteUrl('');
+        setNewEmail('');
+        setNewOwner('');
+        setNewNotes('');
+        setAddError(null);
+        setShowAddModal(false);
+      } else {
+        setAddError(result.error || 'Could not save customer record.');
+      }
+    } finally {
+      setSavingCustomer(false);
     }
   };
 
@@ -175,12 +259,13 @@ export function CustomersView({ store }: CustomersViewProps) {
             />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md flex-wrap">
             {(
               [
                 ['ALL', 'All'],
                 ['ELIGIBLE', 'Eligible'],
                 ['BLOCKED', 'Blocked'],
+                ['EXPIRED', 'Expired'],
                 ['REMOVED', 'Removed'],
                 ['DUPLICATES', 'Shared Email'],
               ] as const
@@ -220,9 +305,22 @@ export function CustomersView({ store }: CustomersViewProps) {
           </select>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {duplicateExtraCount > 0 && (
+            <button
+              onClick={() => setDeleteConfirm({ mode: 'dedupe', count: duplicateExtraCount })}
+              disabled={!canManage}
+              className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Remove Duplicates ({duplicateExtraCount})
+            </button>
+          )}
           <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => {
+              setAddError(null);
+              setShowAddModal(true);
+            }}
             disabled={!canManage}
             className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
@@ -248,7 +346,7 @@ export function CustomersView({ store }: CustomersViewProps) {
 
       {/* Explicit Selection Count Bar (never selects all silently) */}
       {selectedIds.length > 0 && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-lg px-4 py-2.5 flex items-center justify-between text-xs">
+        <div className="bg-indigo-50 border border-indigo-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-indigo-950 font-medium tabular-nums">
             {selectedIds.length} customer{selectedIds.length === 1 ? '' : 's'} explicitly selected across pages
           </span>
@@ -262,6 +360,14 @@ export function CustomersView({ store }: CustomersViewProps) {
               className="px-2.5 py-1 bg-indigo-600 text-white font-medium rounded hover:bg-indigo-700 whitespace-nowrap"
             >
               Run Live Research ({selectedIds.length})
+            </button>
+            <button
+              onClick={() => setDeleteConfirm({ mode: 'bulk', ids: [...selectedIds] })}
+              disabled={!canManage}
+              className="px-2.5 py-1 bg-red-600 text-white font-medium rounded hover:bg-red-700 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Trash2 className="w-3 h-3" />
+              Delete Selected ({selectedIds.length})
             </button>
             <button
               onClick={() => setSelectedIds([])}
@@ -323,16 +429,26 @@ export function CustomersView({ store }: CustomersViewProps) {
                       </td>
                       <td className="py-2.5 px-3 align-top">
                         <p className="font-medium text-slate-900">
-                          {c.websiteTitle ?? <span className="text-slate-400 italic">Untitled site</span>}
+                          {c.websiteTitle || research?.businessName || (
+                            <span className="text-slate-400 italic">Untitled site</span>
+                          )}
                         </p>
                         <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 mt-0.5">
                           <span className="font-mono">{c.sourceCustomerId}</span>
                           <span aria-hidden="true">·</span>
                           <span>Owner: {c.ownerName ?? 'Blank'}</span>
+                          {c.expiryDate && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className={isSubscriptionExpired(c.expiryDate) ? 'text-red-700 font-medium' : ''}>
+                                {isSubscriptionExpired(c.expiryDate) ? `Expired ${c.expiryDate}` : `Exp ${c.expiryDate}`}
+                              </span>
+                            </>
+                          )}
                           {c.duplicateEmailGroup && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="text-amber-800 font-medium">Shared email</span>
+                              <span className="text-amber-700 font-medium">Shared email</span>
                             </>
                           )}
                         </div>
@@ -372,14 +488,25 @@ export function CustomersView({ store }: CustomersViewProps) {
                         </div>
                       </td>
                       <td className="py-2.5 px-3 align-top text-right">
-                        <button
-                          onClick={() => openAuthEditor(c)}
-                          disabled={!canManage}
-                          className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap inline-flex items-center gap-1"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-                          Auth
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => openAuthEditor(c)}
+                            disabled={!canManage}
+                            className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap inline-flex items-center gap-1"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                            Auth
+                          </button>
+                          <button
+                            onClick={() => setDeleteConfirm({ mode: 'single', customer: c })}
+                            disabled={!canManage}
+                            title={`Delete ${c.websiteTitle ?? c.id}`}
+                            aria-label={`Delete ${c.websiteTitle ?? c.id}`}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 border border-slate-200 rounded disabled:opacity-40 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -492,17 +619,32 @@ export function CustomersView({ store }: CustomersViewProps) {
       {/* Add Customer Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-5 space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAddCustomer();
+            }}
+            className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-5 space-y-4"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">Add Customer Record</h3>
               <button
-                onClick={() => setShowAddModal(false)}
+                type="button"
+                onClick={() => {
+                  setAddError(null);
+                  setShowAddModal(false);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-700"
                 aria-label="Close add customer modal"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {addError && (
+              <div className="p-2.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-800">
+                {addError}
+              </div>
+            )}
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Website Title / Business Name</label>
@@ -516,7 +658,7 @@ export function CustomersView({ store }: CustomersViewProps) {
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Public Website URL</label>
                 <input
-                  type="url"
+                  type="text"
                   value={newSiteUrl}
                   onChange={(e) => setNewSiteUrl(e.target.value)}
                   placeholder="https://example.com"
@@ -546,6 +688,7 @@ export function CustomersView({ store }: CustomersViewProps) {
                 <label className="block font-medium text-slate-700 mb-1">Contact Email (required)</label>
                 <input
                   type="email"
+                  required
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder="owner@business.com"
@@ -585,20 +728,24 @@ export function CustomersView({ store }: CustomersViewProps) {
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
-                onClick={() => setShowAddModal(false)}
+                type="button"
+                onClick={() => {
+                  setAddError(null);
+                  setShowAddModal(false);
+                }}
                 className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md"
               >
                 Cancel
               </button>
               <button
-                onClick={() => void handleAddCustomer()}
-                disabled={!newEmail.trim()}
+                type="submit"
+                disabled={!newEmail.trim() || savingCustomer}
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Save Customer
+                {savingCustomer ? 'Saving…' : 'Save Customer'}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
@@ -664,10 +811,62 @@ export function CustomersView({ store }: CustomersViewProps) {
                 Cancel
               </button>
               <button
-                onClick={handleSaveAuth}
-                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                onClick={() => void handleSaveAuth()}
+                disabled={savingAuth}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Save Authorization
+                {savingAuth ? 'Saving…' : 'Save Authorization'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete / Remove Duplicates Modal */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                {deleteConfirm.mode === 'dedupe'
+                  ? `Remove ${deleteConfirm.count} Duplicate Record${deleteConfirm.count === 1 ? '' : 's'}?`
+                  : deleteConfirm.mode === 'bulk'
+                  ? `Delete ${deleteConfirm.ids.length} Selected Customer${deleteConfirm.ids.length === 1 ? '' : 's'}?`
+                  : 'Delete Customer Record?'}
+              </h3>
+              <button
+                onClick={() => setDeleteConfirm(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+                aria-label="Close delete confirmation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {deleteConfirm.mode === 'dedupe'
+                ? 'For each group of duplicate records sharing the same email and website URL, the app will automatically keep the most complete or already-researched record and remove the extra copies. Suppression opt-outs and submitted feedback are preserved.'
+                : deleteConfirm.mode === 'bulk'
+                ? `This permanently removes ${deleteConfirm.ids.length} selected customer record(s) and their unsubmitted drafts from Supabase. Suppression opt-outs and submitted feedback are preserved.`
+                : `This permanently removes "${deleteConfirm.customer.websiteTitle || deleteConfirm.customer.email || deleteConfirm.customer.id}" (${deleteConfirm.customer.id}) from Supabase. Suppression opt-outs and submitted feedback are preserved.`}
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                onClick={() => setDeleteConfirm(null)}
+                disabled={deletingBusy}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void handleConfirmDelete()}
+                disabled={deletingBusy}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-40"
+              >
+                {deletingBusy
+                  ? 'Deleting…'
+                  : deleteConfirm.mode === 'dedupe'
+                  ? `Remove ${deleteConfirm.count} Duplicates`
+                  : 'Confirm Delete'}
               </button>
             </div>
           </div>

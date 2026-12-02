@@ -29,6 +29,7 @@ export function SuppressionView({ store }: SuppressionViewProps) {
   const [restoreTarget, setRestoreTarget] = useState<SuppressionRecord | null>(null);
   const [consentProof, setConsentProof] = useState('');
   const [historyTarget, setHistoryTarget] = useState<SuppressionRecord | null>(null);
+  const [savingSuppression, setSavingSuppression] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -274,15 +275,22 @@ export function SuppressionView({ store }: SuppressionViewProps) {
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  store.addManualSuppression(newEmail, newScope, 'manual_admin', newReason);
-                  setNewEmail('');
-                  setNewReason('');
-                  setShowAddModal(false);
+                disabled={!newEmail.trim() || savingSuppression}
+                onClick={async () => {
+                  if (savingSuppression) return;
+                  setSavingSuppression(true);
+                  try {
+                    await store.addManualSuppression(newEmail, newScope, 'manual_admin', newReason);
+                    setNewEmail('');
+                    setNewReason('');
+                    setShowAddModal(false);
+                  } finally {
+                    setSavingSuppression(false);
+                  }
                 }}
-                className="px-3.5 py-1.5 font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
+                className="px-3.5 py-1.5 font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-40"
               >
-                Suppress Immediately
+                {savingSuppression ? 'Saving…' : 'Suppress Immediately'}
               </button>
             </div>
           </div>
@@ -321,14 +329,20 @@ export function SuppressionView({ store }: SuppressionViewProps) {
                 Cancel
               </button>
               <button
-                disabled={consentProof.trim().length < 10}
-                onClick={() => {
-                  store.restoreSuppressionWithConsent(restoreTarget.id, consentProof);
-                  setRestoreTarget(null);
+                disabled={consentProof.trim().length < 10 || savingSuppression}
+                onClick={async () => {
+                  if (savingSuppression) return;
+                  setSavingSuppression(true);
+                  try {
+                    await store.restoreSuppressionWithConsent(restoreTarget.id, consentProof);
+                    setRestoreTarget(null);
+                  } finally {
+                    setSavingSuppression(false);
+                  }
                 }}
                 className="px-3.5 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Record Consent &amp; Restore
+                {savingSuppression ? 'Restoring…' : 'Record Consent & Restore'}
               </button>
             </div>
           </div>

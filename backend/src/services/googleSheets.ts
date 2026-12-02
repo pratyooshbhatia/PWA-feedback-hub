@@ -1,6 +1,67 @@
+import crypto from 'node:crypto';
 import { importPKCS8, SignJWT } from 'jose';
-import { ALLOWLISTED_SHEET_HEADERS, EXCLUDED_SENSITIVE_HEADERS, normalizeEmail } from '../../../shared/domain';
+import {
+  ALLOWLISTED_SHEET_HEADERS,
+  EXCLUDED_SENSITIVE_HEADERS,
+  isOpaqueIdentifier,
+  normalizeEmail,
+} from '../../../shared/domain';
 import type { InstallationStatus } from '../../../shared/types';
+
+type AllowlistedHeader = (typeof ALLOWLISTED_SHEET_HEADERS)[number];
+
+/**
+ * Case-insensitive header aliases so BOTH raw Wix exports (`SiteURL`, `siteOwnerEmail`,
+ * `appInstallsCount`) AND cleaned human-readable sheets (`Site URL`, `Owner Email`,
+ * `Plan Name`, `PWA Live`, `App Installs`, `App Opens`, `Expires On`) import seamlessly.
+ */
+const HEADER_ALIAS_MAP: Record<string, AllowlistedHeader> = {
+  id: 'ID',
+  'customer id': 'ID',
+  'source id': 'ID',
+  'site id': 'ID',
+  siteurl: 'SiteURL',
+  'site url': 'SiteURL',
+  'website url': 'SiteURL',
+  website: 'SiteURL',
+  url: 'SiteURL',
+  siteowneremail: 'siteOwnerEmail',
+  'owner email': 'siteOwnerEmail',
+  'contact email': 'siteOwnerEmail',
+  email: 'siteOwnerEmail',
+  owner: 'Owner',
+  'owner name': 'Owner',
+  'customer name': 'Owner',
+  title: 'title',
+  'site title': 'title',
+  'website title': 'title',
+  'business name': 'title',
+  planname: 'planName',
+  'plan name': 'planName',
+  'subscription plan': 'planName',
+  plan: 'plan',
+  'plan code': 'plan',
+  'billing cycle': 'plan',
+  'pwa live': 'PWA LIVE',
+  pwalive: 'PWA LIVE',
+  'app installed': 'App Installed',
+  appinstalled: 'App Installed',
+  'app removed': 'App Removed',
+  appremoved: 'App Removed',
+  appinstallscount: 'appInstallsCount',
+  'app installs': 'appInstallsCount',
+  'app installs count': 'appInstallsCount',
+  installs: 'appInstallsCount',
+  appopenscount: 'Appopenscount',
+  'app opens': 'Appopenscount',
+  'app opens count': 'Appopenscount',
+  opens: 'Appopenscount',
+  'created date': 'Created Date',
+  createddate: 'Created Date',
+  expireson: 'expiresOn',
+  'expires on': 'expiresOn',
+  'expiry date': 'expiresOn',
+};
 
 export interface SanitizedSheetRow {
   sourceCustomerId: string;
@@ -46,21 +107,60 @@ function parseTruthyFlag(raw: string | null | undefined): boolean | null {
   return null;
 }
 
+function hasEventTimestampValue(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed) && parsed.length > 0;
+    } catch {
+      return /"\$date"|\d{4}-\d{2}-\d{2}/.test(trimmed);
+    }
+  }
+  return /"\$date"|\d{4}-\d{2}-\d{2}T/.test(trimmed);
+}
+
+/**
+ * Converts unformatted Google Sheets / Excel serial dates (e.g., 45589 -> 2024-10-24)
+ * into clean YYYY-MM-DD strings while passing already-formatted ISO dates through untouched.
+ */
+function normalizeSheetDate(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{5}(\.\d+)?$/.test(trimmed)) {
+    const serial = Number(trimmed);
+    if (Number.isFinite(serial) && serial >= 30000 && serial <= 80000) {
+      const epochMs = Date.UTC(1899, 11, 30) + Math.round(serial * 86400_000);
+      return new Date(epochMs).toISOString().slice(0, 10);
+    }
+  }
+  return trimmed;
+}
+
 function deriveInstallationStatus(
   pwaLiveRaw: string | null,
   appInstalledRaw: string | null,
   appRemovedRaw: string | null
 ): { installationStatus: InstallationStatus; removalStatus: 'ACTIVE' | 'REMOVED' | 'UNKNOWN' } {
-  const removed = parseTruthyFlag(appRemovedRaw);
-  if (removed === true || (appRemovedRaw && /removed|uninstalled/i.test(appRemovedRaw))) {
+  const removedBool = parseTruthyFlag(appRemovedRaw);
+  const removedEvent = hasEventTimestampValue(appRemovedRaw);
+  const live = parseTruthyFlag(pwaLiveRaw);
+  const installedBool = parseTruthyFlag(appInstalledRaw);
+  const installedEvent = hasEventTimestampValue(appInstalledRaw);
+
+  if (removedBool === true || (appRemovedRaw && /removed|uninstalled/i.test(appRemovedRaw))) {
     return { installationStatus: 'REMOVED', removalStatus: 'REMOVED' };
   }
-  const live = parseTruthyFlag(pwaLiveRaw);
+  if (removedEvent && live !== true && installedBool !== true) {
+    return { installationStatus: 'REMOVED', removalStatus: 'REMOVED' };
+  }
   if (live === true) {
     return { installationStatus: 'LIVE', removalStatus: 'ACTIVE' };
   }
-  const installed = parseTruthyFlag(appInstalledRaw);
-  if (installed === true) {
+  if (installedBool === true || installedEvent) {
     return { installationStatus: 'INSTALLED', removalStatus: 'ACTIVE' };
   }
   return { installationStatus: 'UNKNOWN', removalStatus: 'UNKNOWN' };
@@ -74,7 +174,8 @@ function parseOptionalInt(raw: string | undefined): number | null {
 
 /**
  * Parses a raw 2D grid from Google Sheets while strictly allowlisting only the 14 safe columns
- * and dropping any sensitive Wix token or billing columns before they reach storage or logs.
+ * (supporting both raw Wix headers and cleaned human-readable headers) and dropping any sensitive
+ * Wix token or billing columns before they reach storage or logs.
  */
 export function sanitizeSheetValues(values: string[][]): SheetSyncResult {
   if (!values || values.length < 2) {
@@ -91,24 +192,35 @@ export function sanitizeSheetValues(values: string[][]): SheetSyncResult {
   const allowSet = new Set<string>(ALLOWLISTED_SHEET_HEADERS);
   const sensitiveSet = new Set<string>(EXCLUDED_SENSITIVE_HEADERS.map((h) => h.toLowerCase()));
 
-  const headerIndex = new Map<string, number>();
+  const headerIndex = new Map<AllowlistedHeader, number>();
+  let daysUntilExpiryIdx: number | undefined;
   const ignoredSensitiveColumns: string[] = [];
   const ignoredUnknownColumns: string[] = [];
 
   rawHeaders.forEach((h, idx) => {
     if (!h) return;
-    if (sensitiveSet.has(h.toLowerCase()) || /token|secret|password|key|cookie|auth/i.test(h)) {
+    const lower = h.toLowerCase().replace(/\s+/g, ' ');
+    if (sensitiveSet.has(lower) || /token|secret|password|key|cookie|auth/i.test(h)) {
       ignoredSensitiveColumns.push(h);
       return;
     }
+    if (lower === 'days until expiry' || lower === 'days_until_expiry' || lower === 'days to expiry') {
+      daysUntilExpiryIdx = idx;
+      return;
+    }
     if (allowSet.has(h)) {
-      headerIndex.set(h, idx);
+      headerIndex.set(h as AllowlistedHeader, idx);
+      return;
+    }
+    const alias = HEADER_ALIAS_MAP[lower];
+    if (alias && !headerIndex.has(alias)) {
+      headerIndex.set(alias, idx);
     } else {
       ignoredUnknownColumns.push(h);
     }
   });
 
-  const readCell = (row: string[], col: (typeof ALLOWLISTED_SHEET_HEADERS)[number]): string | null => {
+  const readCell = (row: string[], col: AllowlistedHeader): string | null => {
     const idx = headerIndex.get(col);
     if (idx === undefined) return null;
     const val = (row[idx] ?? '').trim();
@@ -120,9 +232,20 @@ export function sanitizeSheetValues(values: string[][]): SheetSyncResult {
 
   for (let r = 1; r < values.length; r++) {
     const row = values[r] ?? [];
-    const sourceCustomerId = readCell(row, 'ID') || `row_${r + 1}`;
+    const rawSiteUrl = readCell(row, 'SiteURL');
     const rawEmail = readCell(row, 'siteOwnerEmail');
+    const explicitId = readCell(row, 'ID');
+    // Skip completely blank trailing rows
+    if (!explicitId && !rawSiteUrl && !rawEmail) continue;
+
     const normalizedEmail = normalizeEmail(rawEmail);
+    const stableFallbackKey = `${(rawSiteUrl || '').toLowerCase()}|${normalizedEmail || ''}`;
+    const sourceCustomerId =
+      explicitId ||
+      (stableFallbackKey !== '|'
+        ? `site_${crypto.createHash('sha256').update(stableFallbackKey, 'utf8').digest('hex').slice(0, 12)}`
+        : `row_${r + 1}`);
+
     const invalidEmailReason = rawEmail && !normalizedEmail ? 'Malformed email format' : !rawEmail ? 'Missing email' : null;
     const pwaLiveRaw = readCell(row, 'PWA LIVE');
     const appInstalledRaw = readCell(row, 'App Installed');
@@ -135,14 +258,29 @@ export function sanitizeSheetValues(values: string[][]): SheetSyncResult {
       emailToCustomerIds.set(normalizedEmail, list);
     }
 
+    const rawOwner = readCell(row, 'Owner');
+    const rawTitle = readCell(row, 'title');
+    let expiresOnRaw = normalizeSheetDate(readCell(row, 'expiresOn'));
+
+    // If the sheet has a negative `Days Until Expiry` (e.g. -758) and `Expires On` is missing,
+    // compute the corresponding past ISO date so eligibility checks automatically exclude it.
+    if (daysUntilExpiryIdx !== undefined) {
+      const rawDays = (row[daysUntilExpiryIdx] ?? '').trim();
+      const parsedDays = rawDays && /^-?\d+(\.\d+)?$/.test(rawDays) ? Number(rawDays) : null;
+      if (parsedDays !== null && parsedDays < 0 && !expiresOnRaw) {
+        const pastMs = Date.now() + Math.round(parsedDays) * 86400_000;
+        expiresOnRaw = new Date(pastMs).toISOString().slice(0, 10);
+      }
+    }
+
     sanitizedRows.push({
       sourceCustomerId,
-      websiteUrl: readCell(row, 'SiteURL'),
+      websiteUrl: rawSiteUrl,
       email: rawEmail,
       normalizedEmail,
       invalidEmailReason,
-      ownerName: readCell(row, 'Owner'),
-      websiteTitle: readCell(row, 'title'),
+      ownerName: isOpaqueIdentifier(rawOwner) ? null : rawOwner,
+      websiteTitle: isOpaqueIdentifier(rawTitle) ? null : rawTitle,
       subscriptionPlan: readCell(row, 'planName'),
       planCode: readCell(row, 'plan'),
       pwaLiveRaw,
@@ -152,8 +290,8 @@ export function sanitizeSheetValues(values: string[][]): SheetSyncResult {
       removalStatus: status.removalStatus,
       installsCount: parseOptionalInt(readCell(row, 'appInstallsCount') ?? undefined),
       opensCount: parseOptionalInt(readCell(row, 'Appopenscount') ?? undefined),
-      createdDateRaw: readCell(row, 'Created Date'),
-      expiresOnRaw: readCell(row, 'expiresOn'),
+      createdDateRaw: normalizeSheetDate(readCell(row, 'Created Date')),
+      expiresOnRaw,
     });
   }
 
@@ -225,7 +363,7 @@ export async function fetchSanitizedGoogleSheet(params: {
   serviceAccountB64: string;
 }): Promise<SheetSyncResult> {
   const accessToken = await mintGoogleReadOnlyAccessToken(params.serviceAccountB64);
-  const safeRange = encodeURIComponent(params.range || 'A1:Z5000');
+  const safeRange = encodeURIComponent(params.range || 'A1:AZ5000');
   const safeSheetId = encodeURIComponent(params.sheetId);
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${safeSheetId}/values/${safeRange}`;
 

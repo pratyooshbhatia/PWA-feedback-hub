@@ -1,4 +1,6 @@
 import type {
+  AuditActorRole,
+  AuditCategory,
   AuditEvent,
   BacklogItem,
   BackupSnapshot,
@@ -581,18 +583,38 @@ export function mapLiveBootstrapToHubState(payload: LiveBootstrapResponse): HubS
     errorMessage: null,
   }));
 
-  const auditEvents: AuditEvent[] = (t.auditEvents ?? []).map((a) => ({
-    id: String(a.id),
-    at: String(a.created_at ?? new Date().toISOString()),
-    actorName: String(a.actor_email ?? 'System'),
-    actorRole: (['OWNER', 'ADMIN', 'REVIEWER', 'ANALYST'].includes(String(a.actor_role))
-      ? String(a.actor_role)
-      : 'ADMIN') as WorkspaceRole,
-    category: 'settings',
-    action: String(a.action ?? 'EVENT'),
-    targetId: String(a.entity_id ?? ''),
-    summary: String(a.details ?? ''),
-  }));
+  const inferAuditCategory = (entityType: string, action: string): AuditCategory => {
+    const e = entityType.toLowerCase();
+    const act = action.toUpperCase();
+    if (act.includes('EXPORT') || act.includes('COPIED_TO_CLIPBOARD')) return 'export';
+    if (act.includes('SIGNED_IN') || act.includes('SIGNED_OUT') || act.includes('PERMISSION_DENIED') || act.includes('AUTH_REJECTED')) return 'auth';
+    if (e.includes('draft') || act.startsWith('DRAFT_')) return 'draft';
+    if (e.includes('campaign') || e.includes('send_attempt') || act.startsWith('CAMPAIGN_') || act.startsWith('SEND_') || act.includes('DELIVERY_')) return 'campaign';
+    if (e.includes('feedback') || e.includes('backlog') || act.includes('FEEDBACK') || act.includes('BACKLOG') || act.includes('REPLY')) return 'feedback';
+    if (e.includes('suppression') || act.includes('SUPPRESSION')) return 'suppression';
+    if (e.includes('research') || act.includes('RESEARCH')) return 'research';
+    if (e.includes('customer') || act.includes('CUSTOMER') || act.includes('SHEET_SYNC') || act.includes('AUTHORIZATION')) return 'import';
+    if (e.includes('member') || act.includes('MEMBER_')) return 'team';
+    if (e.includes('backup') || act.includes('BACKUP')) return 'backup';
+    return 'settings';
+  };
+
+  const validRoles: AuditActorRole[] = ['OWNER', 'ADMIN', 'REVIEWER', 'ANALYST', 'N8N_WORKER', 'CUSTOMER_PUBLIC', 'SYSTEM'];
+  const auditEvents: AuditEvent[] = (t.auditEvents ?? []).map((a) => {
+    const rawRole = String(a.actor_role ?? 'SYSTEM');
+    const action = String(a.action ?? 'EVENT');
+    const entityType = String(a.entity_type ?? 'workspace');
+    return {
+      id: String(a.id),
+      at: String(a.created_at ?? new Date().toISOString()),
+      actorName: String(a.actor_email ?? 'System'),
+      actorRole: (validRoles.includes(rawRole as AuditActorRole) ? rawRole : 'SYSTEM') as AuditActorRole,
+      category: inferAuditCategory(entityType, action),
+      action,
+      targetId: String(a.entity_id ?? ''),
+      summary: String(a.details ?? ''),
+    };
+  });
 
   const liveSettings = t.settings ?? {};
 

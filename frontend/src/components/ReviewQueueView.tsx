@@ -48,6 +48,7 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
   const [bodyEditMode, setBodyEditMode] = useState<'structured' | 'full_body'>('structured');
   const [showDisapproveModal, setShowDisapproveModal] = useState(false);
   const [disapproveReason, setDisapproveReason] = useState('');
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const filteredDrafts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -174,47 +175,88 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
     : { eligible: false, reasons: ['Missing customer'] };
 
   const handleSaveDraft = async () => {
-    if (!activeDraft) return;
-    await store.editDraft(activeDraft.id, {
-      subject,
-      greeting,
-      personalizedIntro: intro,
-      renderedBody: liveRenderedBody,
-    });
-  };
-
-  const handleApprove = async (advanceNext: boolean) => {
-    if (!activeDraft) return;
-    if (hasUnsavedChanges) {
+    if (!activeDraft || busyAction) return;
+    setBusyAction('save');
+    try {
       await store.editDraft(activeDraft.id, {
         subject,
         greeting,
         personalizedIntro: intro,
         renderedBody: liveRenderedBody,
       });
-      notify('warning', 'Saved edits first. Review the updated version and click Approve once more.');
-      return;
+    } finally {
+      setBusyAction(null);
     }
-    const ok = await store.reviewDraftDecision(activeDraft.id, 'APPROVED');
-    if (ok && advanceNext) {
-      const next = filteredDrafts.find(
-        (d) => d.id !== activeDraft.id && (d.status === 'READY_FOR_REVIEW' || d.status === 'INVALIDATED')
-      );
-      if (next) setSelectedId(next.id);
+  };
+
+  const handleApprove = async (advanceNext: boolean) => {
+    if (!activeDraft || busyAction) return;
+    setBusyAction(advanceNext ? 'approve_next' : 'approve');
+    try {
+      if (hasUnsavedChanges) {
+        await store.editDraft(activeDraft.id, {
+          subject,
+          greeting,
+          personalizedIntro: intro,
+          renderedBody: liveRenderedBody,
+        });
+        notify('warning', 'Saved edits first. Review the updated version and click Approve once more.');
+        return;
+      }
+      const ok = await store.reviewDraftDecision(activeDraft.id, 'APPROVED');
+      if (ok && advanceNext) {
+        const next = filteredDrafts.find(
+          (d) => d.id !== activeDraft.id && (d.status === 'READY_FOR_REVIEW' || d.status === 'INVALIDATED')
+        );
+        if (next) setSelectedId(next.id);
+      }
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleDisapprove = async () => {
-    if (!activeDraft) return;
-    await store.reviewDraftDecision(activeDraft.id, 'DISAPPROVED', disapproveReason);
-    setDisapproveReason('');
-    setShowDisapproveModal(false);
+    if (!activeDraft || busyAction) return;
+    setBusyAction('disapprove');
+    try {
+      await store.reviewDraftDecision(activeDraft.id, 'DISAPPROVED', disapproveReason);
+      setDisapproveReason('');
+      setShowDisapproveModal(false);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSkip = async () => {
+    if (!activeDraft || busyAction) return;
+    setBusyAction('skip');
+    try {
+      await store.reviewDraftDecision(activeDraft.id, 'SKIPPED');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRegenerate = async () => {
+    if (!activeDraft || busyAction) return;
+    setBusyAction('regen');
+    try {
+      await store.regenerateDraftIntro(activeDraft.id);
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleCopyEmail = async () => {
     if (!activeDraft) return;
     try {
       await navigator.clipboard.writeText(`Subject: ${subject}\n\n${liveRenderedBody}`);
+      void store.logClientAction(
+        'DRAFT_COPIED_TO_CLIPBOARD',
+        'email_draft',
+        activeDraft.id,
+        `Copied rendered draft v${activeDraft.versionNumber} to clipboard.`
+      );
       notify('info', 'Rendered email copied to clipboard.');
     } catch {
       notify('warning', 'Clipboard copy unavailable in this browser context.');
@@ -522,12 +564,12 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
                     </div>
                     <div className="flex items-end">
                       <button
-                        onClick={() => store.regenerateDraftIntro(activeDraft.id)}
-                        disabled={!canReview || activeDraft.status === 'SENT'}
+                        onClick={() => void handleRegenerate()}
+                        disabled={!canReview || activeDraft.status === 'SENT' || Boolean(busyAction)}
                         className="w-full px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        Regenerate Opening
+                        <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'regen' ? 'animate-spin' : ''}`} />
+                        {busyAction === 'regen' ? 'Regenerating…' : 'Regenerate Opening'}
                       </button>
                     </div>
                   </div>
@@ -605,27 +647,27 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
             <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={handleSaveDraft}
-                  disabled={!canReview || !hasUnsavedChanges || activeDraft.status === 'SENT'}
+                  onClick={() => void handleSaveDraft()}
+                  disabled={!canReview || !hasUnsavedChanges || activeDraft.status === 'SENT' || Boolean(busyAction)}
                   className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
                 >
-                  Save Draft
+                  {busyAction === 'save' ? 'Saving…' : 'Save Draft'}
                 </button>
                 <button
                   onClick={() => setShowDisapproveModal(true)}
-                  disabled={!canReview || activeDraft.status === 'SENT'}
+                  disabled={!canReview || activeDraft.status === 'SENT' || Boolean(busyAction)}
                   className="px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <XCircle className="w-3.5 h-3.5" />
                   Disapprove
                 </button>
                 <button
-                  onClick={() => store.reviewDraftDecision(activeDraft.id, 'SKIPPED')}
-                  disabled={!canReview || activeDraft.status === 'SENT'}
+                  onClick={() => void handleSkip()}
+                  disabled={!canReview || activeDraft.status === 'SENT' || Boolean(busyAction)}
                   className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
-                  Skip
+                  {busyAction === 'skip' ? 'Skipping…' : 'Skip'}
                 </button>
                 <button
                   onClick={handleCopyEmail}
@@ -638,19 +680,19 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => handleApprove(false)}
-                  disabled={!canReview || activeDraft.status === 'SENT'}
+                  onClick={() => void handleApprove(false)}
+                  disabled={!canReview || activeDraft.status === 'SENT' || Boolean(busyAction)}
                   className="px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-md hover:bg-emerald-100 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  Approve
+                  {busyAction === 'approve' ? 'Approving…' : 'Approve'}
                 </button>
                 <button
-                  onClick={() => handleApprove(true)}
-                  disabled={!canReview || activeDraft.status === 'SENT'}
+                  onClick={() => void handleApprove(true)}
+                  disabled={!canReview || activeDraft.status === 'SENT' || Boolean(busyAction)}
                   className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 whitespace-nowrap"
                 >
-                  Approve &amp; Next
+                  {busyAction === 'approve_next' ? 'Approving…' : 'Approve & Next'}
                 </button>
               </div>
             </div>
@@ -683,10 +725,11 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
                 Cancel
               </button>
               <button
-                onClick={handleDisapprove}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
+                onClick={() => void handleDisapprove()}
+                disabled={busyAction === 'disapprove'}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-40"
               >
-                Confirm Disapproval
+                {busyAction === 'disapprove' ? 'Disapproving…' : 'Confirm Disapproval'}
               </button>
             </div>
           </div>

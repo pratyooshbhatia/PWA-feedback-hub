@@ -207,9 +207,22 @@ export interface GreetingResolution {
   warning: string | null;
 }
 
+const UUID_OR_HEX_ID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isOpaqueIdentifier(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (UUID_OR_HEX_ID_REGEX.test(trimmed)) return true;
+  if (/^[0-9a-f]{20,}$/i.test(trimmed)) return true;
+  if (/^[{[]/.test(trimmed)) return true;
+  return false;
+}
+
 /**
  * Deterministic 4-step greeting resolution per specification Section 4.
- * Never invents human names, avoids "Team Team", avoids generic Wix suffixes.
+ * Never invents human names, avoids "Team Team", avoids UUIDs and generic Wix suffixes.
  */
 export function resolveGreeting(
   ownerName: string | null,
@@ -217,10 +230,28 @@ export function resolveGreeting(
   websiteTitle: string | null,
   websiteUrl: string | null
 ): GreetingResolution {
+  const cleanTitle = (websiteTitle ?? '').replace(/\s*[|\-–]\s*Home$/i, '').trim();
+  const validTitle =
+    cleanTitle &&
+    cleanTitle.length >= 2 &&
+    !/^home$/i.test(cleanTitle) &&
+    !/wix/i.test(cleanTitle) &&
+    !isOpaqueIdentifier(cleanTitle)
+      ? cleanTitle
+      : null;
+
+  const validResearched =
+    researchedBusinessName &&
+    researchedBusinessName.trim().length >= 2 &&
+    !isOpaqueIdentifier(researchedBusinessName)
+      ? researchedBusinessName.trim()
+      : null;
+
   const cleanOwner = (ownerName ?? '').replace(/[\r\n]/g, ' ').trim();
   if (cleanOwner) {
     const lower = cleanOwner.toLowerCase();
-    const looksSerialized = /[{}\[\]<>@:]/.test(cleanOwner) || /\d{3,}/.test(cleanOwner);
+    const looksSerialized =
+      isOpaqueIdentifier(cleanOwner) || /[{}\[\]<>@:]/.test(cleanOwner) || /\d{3,}/.test(cleanOwner);
     const looksCompany = /\b(llc|inc|ltd|studio|store|shop|agency|co\.|company|bakery|fitness|clinic)\b/i.test(cleanOwner);
     const isAmbiguous = AMBIGUOUS_OWNER_TERMS.has(lower) || looksSerialized || cleanOwner.length < 2;
 
@@ -233,14 +264,14 @@ export function resolveGreeting(
     }
 
     const fallbackBusiness =
-      researchedBusinessName?.trim() ||
-      websiteTitle?.trim() ||
+      validResearched ||
+      validTitle ||
       extractReadableDomainBrand(websiteUrl);
 
     if (fallbackBusiness) {
       return {
         greeting: `Hi ${stripTeamSuffix(fallbackBusiness)} Team,`,
-        source: researchedBusinessName ? 'research_business' : websiteTitle ? 'site_title' : 'domain_label',
+        source: validResearched ? 'research_business' : validTitle ? 'site_title' : 'domain_label',
         warning: `Owner value "${cleanOwner}" flagged as ambiguous or non-personal; resolved to business Team greeting.`,
       };
     }
@@ -252,18 +283,17 @@ export function resolveGreeting(
     };
   }
 
-  if (researchedBusinessName && researchedBusinessName.trim().length >= 2) {
+  if (validResearched) {
     return {
-      greeting: `Hi ${stripTeamSuffix(researchedBusinessName.trim())} Team,`,
+      greeting: `Hi ${stripTeamSuffix(validResearched)} Team,`,
       source: 'research_business',
       warning: null,
     };
   }
 
-  const cleanTitle = (websiteTitle ?? '').replace(/\s*[|\-–]\s*Home$/i, '').trim();
-  if (cleanTitle && cleanTitle.length >= 2 && !/^home$/i.test(cleanTitle) && !/wix/i.test(cleanTitle)) {
+  if (validTitle) {
     return {
-      greeting: `Hi ${stripTeamSuffix(cleanTitle)} Team,`,
+      greeting: `Hi ${stripTeamSuffix(validTitle)} Team,`,
       source: 'site_title',
       warning: 'Resolved from website title (unverified by live fetch). Verify before approving.',
     };
@@ -430,6 +460,25 @@ export function checkSuppression(
   return match ?? null;
 }
 
+/**
+ * Returns true when an expiry date string (YYYY-MM-DD or ISO timestamp) is strictly before today (UTC).
+ */
+export function isSubscriptionExpired(expiryDate: string | null | undefined, now: Date = new Date()): boolean {
+  if (!expiryDate) return false;
+  const trimmed = expiryDate.trim();
+  if (!trimmed) return false;
+  const isoMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  let parsedMs: number;
+  if (isoMatch) {
+    parsedMs = Date.parse(`${isoMatch[1]}T23:59:59.999Z`);
+  } else {
+    parsedMs = Date.parse(trimmed);
+  }
+  if (!Number.isFinite(parsedMs)) return false;
+  const startOfTodayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return parsedMs < startOfTodayUtc;
+}
+
 export function isCustomerEligible(
   customer: Customer,
   campaignType: CampaignType,
@@ -445,6 +494,9 @@ export function isCustomerEligible(
   }
   if (customer.installationStatus === 'UNKNOWN') {
     reasons.push('Installation status Unknown');
+  }
+  if (isSubscriptionExpired(customer.expiryDate)) {
+    reasons.push(`Subscription expired (${customer.expiryDate})`);
   }
   if (
     customer.authorization.permissionState === 'UNKNOWN' ||

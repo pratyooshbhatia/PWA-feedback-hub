@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { normalizeEmail, renderEmailFromTemplate, resolveGreeting, runAntiSlopCheck } from '../../../shared/domain';
+import {
+  isSubscriptionExpired,
+  normalizeEmail,
+  renderEmailFromTemplate,
+  resolveGreeting,
+  runAntiSlopCheck,
+} from '../../../shared/domain';
 import type {
   CampaignType,
   EmailTonePreference,
@@ -31,6 +37,12 @@ import {
 } from '../services/supabaseStore';
 import { fetchPublicWebsiteSafely } from '../services/websiteFetcher';
 
+type RoleAwareRequest = Request & { workspaceRole?: WorkspaceRole };
+
+function getActorRole(req: Request, fallback: WorkspaceRole = 'ADMIN'): WorkspaceRole {
+  return (req as RoleAwareRequest).workspaceRole ?? fallback;
+}
+
 function requireWorkspaceRoles(envConfig: BackendEnvConfig, allowed: WorkspaceRole[]) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -46,11 +58,20 @@ function requireWorkspaceRoles(envConfig: BackendEnvConfig, allowed: WorkspaceRo
         member?.role ?? (envConfig.supabase.adminAllowlistEmails.includes(email) ? 'OWNER' : null);
 
       if (!effectiveRole || !allowed.includes(effectiveRole)) {
+        await recordAuditEvent(client, {
+          actorEmail: email,
+          actorRole: effectiveRole ?? 'ANALYST',
+          action: 'PERMISSION_DENIED',
+          entityType: 'workspace_security',
+          entityId: `${req.method} ${req.path}`,
+          details: `Blocked ${req.method} ${req.path} (role=${effectiveRole ?? 'NONE'}, required=${allowed.join('|')}).`,
+        });
         res.status(403).json({
           error: `This action requires one of these workspace roles: ${allowed.join(', ')}.`,
         });
         return;
       }
+      (req as RoleAwareRequest).workspaceRole = effectiveRole;
       next();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Authorization check failed.';
@@ -252,7 +273,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         client.from('feedback_responses').select('*').order('submitted_at', { ascending: false }),
         client.from('backlog_items').select('*').order('updated_at', { ascending: false }),
         client.from('backup_snapshots').select('*').order('created_at', { ascending: false }).limit(20),
-        client.from('audit_events').select('*').order('created_at', { ascending: false }).limit(150),
+        client.from('audit_events').select('*').order('created_at', { ascending: false }).limit(500),
       ]);
 
       const currentMember =
@@ -466,6 +487,17 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           .single();
 
         if (error) throw new Error(error.message);
+
+        const changedKeys = Object.keys(patch).filter((k) => k !== 'updated_at');
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'WORKSPACE_SETTINGS_UPDATED',
+          entityType: 'workspace_settings',
+          entityId: 'workspace',
+          details: `Updated workspace settings (${changedKeys.join(', ') || 'no-op'}).`,
+        });
+
         res.json({ ok: true, settings: data });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update settings.' });
@@ -505,6 +537,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           .select('*')
           .single();
         if (error) throw new Error(error.message);
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'SENDER_PROFILE_ADDED',
+          entityType: 'sender_profile',
+          entityId: id,
+          details: `Added sender profile "${body.label.trim()}" <${fromEmail}>.`,
+        });
         res.status(201).json({ ok: true, senderProfile: data });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to add sender profile.' });
@@ -522,6 +562,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         await client.from('sender_profiles').update({ is_default: false }).neq('id', id);
         const { error } = await client.from('sender_profiles').update({ is_default: true }).eq('id', id);
         if (error) throw new Error(error.message);
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'DEFAULT_SENDER_CHANGED',
+          entityType: 'sender_profile',
+          entityId: id,
+          details: `Switched default outreach sender profile to ${id}.`,
+        });
         res.json({ ok: true, defaultId: id });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to switch default sender.' });
@@ -593,6 +641,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           })
           .eq('id', id);
         if (error) throw new Error(error.message);
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'SUPPRESSION_RESTORED',
+          entityType: 'suppression',
+          entityId: id,
+          details: `Restored outreach eligibility for ${existing.normalized_email} with documented consent note.`,
+        });
         res.json({ ok: true, id });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to restore suppression.' });
@@ -618,7 +674,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           return;
         }
 
-        const range = typeof req.body?.range === 'string' ? req.body.range.trim() : 'A1:Z5000';
+        const range = typeof req.body?.range === 'string' && req.body.range.trim() ? req.body.range.trim() : 'A1:AZ5000';
         const client = requireConfiguredSupabase(envConfig);
         const sheetResult = await fetchSanitizedGoogleSheet({ sheetId, range, serviceAccountB64: saB64 });
         const dbResult = await upsertSanitizedCustomers(
@@ -629,7 +685,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'SHEET_SYNC_COMPLETED',
           entityType: 'customers',
           entityId: sheetId,
@@ -706,6 +762,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
             },
             { onConflict: 'customer_id' }
           );
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req),
+            action: research.usedFallback ? 'WEBSITE_RESEARCH_FALLBACK' : 'WEBSITE_RESEARCH_COMPLETED',
+            entityType: 'customer_research',
+            entityId: customerId,
+            details: `Researched ${snapshot.finalUrl} via ${research.modelUsed} (${research.observations.length} excerpt(s), confidence=${research.confidence}).`,
+          });
         }
 
         res.json({
@@ -721,6 +785,20 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Website research failed.';
+        try {
+          const client = requireConfiguredSupabase(envConfig);
+          const customerId = typeof req.body?.customerId === 'string' ? req.body.customerId.trim() : 'unlinked';
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req),
+            action: 'WEBSITE_RESEARCH_FAILED',
+            entityType: 'customer_research',
+            entityId: customerId || 'unlinked',
+            details: `Website research failed: ${msg}`,
+          });
+        } catch {
+          // ignore secondary audit error
+        }
         const status = msg.includes('blocked') || msg.includes('Invalid') ? 400 : 502;
         res.status(status).json({ error: msg });
       }
@@ -757,6 +835,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         const campaignType = (campaign?.campaign_type || 'FEEDBACK_OUTREACH') as CampaignType;
         if (suppression?.active && isSuppressedForCampaignType(String(suppression.scope), campaignType)) {
           await client.from('email_drafts').update({ status: 'BLOCKED_SUPPRESSED' }).eq('id', draftId);
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req),
+            action: 'DRAFT_APPROVAL_BLOCKED_SUPPRESSED',
+            entityType: 'email_draft',
+            entityId: draftId,
+            details: `Approval blocked because recipient is suppressed (${suppression.scope}).`,
+          });
           res.status(409).json({
             error: `Recipient is suppressed (${suppression.scope}); draft moved to BLOCKED_SUPPRESSED.`,
           });
@@ -770,6 +856,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         const isFallback = observations.length === 0 || evidenceRefs.length === 0;
         const antiSlop = runAntiSlopCheck(String(draft.personalized_intro), observations, evidenceRefs, 20, 65, isFallback);
         if (!antiSlop.passed && req.body?.allowFallbackOverride !== true) {
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req),
+            action: 'DRAFT_APPROVAL_BLOCKED_ANTISLOP',
+            entityType: 'email_draft',
+            entityId: draftId,
+            details: `Approval blocked by Anti-Slop guardrail: ${antiSlop.issues[0]?.message ?? 'validation failed'}.`,
+          });
           res.status(422).json({
             error: `Draft failed Anti-Slop validation: ${antiSlop.issues[0]?.message ?? 'Fix issues before approving.'}`,
             antiSlop,
@@ -804,7 +898,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'REVIEWER',
+          actorRole: getActorRole(req),
           action: 'DRAFT_APPROVED',
           entityType: 'email_draft',
           entityId: draftId,
@@ -865,6 +959,15 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
             updated_at: nowIso,
           })
           .eq('id', campaignId);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'CAMPAIGN_DRY_RUN',
+          entityType: 'campaign',
+          entityId: campaignId,
+          details: `Verified campaign dry-run: ${approvedReady} approved ready, ${blockedSuppressed} suppressed, ${unapprovedOrInvalidated} pending/invalidated.`,
+        });
 
         res.json({
           ok: true,
@@ -964,9 +1067,25 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         });
 
         if (!plan.valid) {
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req, 'OWNER'),
+            action: 'BACKUP_RESTORE_REJECTED',
+            entityType: 'backup_snapshot',
+            entityId: expectedChecksumSha256.slice(0, 12) || 'restore',
+            details: `Backup restore validation rejected: ${plan.error}`,
+          });
           res.status(400).json({ ok: false, error: plan.error });
           return;
         }
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req, 'OWNER'),
+          action: 'BACKUP_RESTORE_VALIDATED',
+          entityType: 'backup_snapshot',
+          entityId: expectedChecksumSha256.slice(0, 12) || 'restore',
+          details: `Validated backup restore plan (${plan.restoredCampaignsPaused} campaign(s) paused, ${plan.preservedNewerSuppressions} newer suppression(s) preserved).`,
+        });
         res.json({
           ok: true,
           restoredCampaignsPaused: plan.restoredCampaignsPaused,
@@ -988,12 +1107,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
       try {
         const body = (req.body ?? {}) as Record<string, unknown>;
         const websiteTitle = typeof body.websiteTitle === 'string' ? body.websiteTitle.trim() : '';
-        const rawUrl = typeof body.websiteUrl === 'string' ? body.websiteUrl.trim() : '';
+        const rawUrlInput = typeof body.websiteUrl === 'string' ? body.websiteUrl.trim() : '';
         const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
-        const ownerName = typeof body.ownerName === 'string' ? body.ownerName.trim() : null;
-        const subscriptionPlan = typeof body.subscriptionPlan === 'string' && body.subscriptionPlan.trim()
-          ? body.subscriptionPlan.trim()
-          : 'Starter';
+        const ownerName =
+          typeof body.ownerName === 'string' && body.ownerName.trim() ? body.ownerName.trim() : null;
+        const subscriptionPlan =
+          typeof body.subscriptionPlan === 'string' && body.subscriptionPlan.trim()
+            ? body.subscriptionPlan.trim()
+            : 'Starter';
         const sourceCustomerId =
           typeof body.sourceCustomerId === 'string' && body.sourceCustomerId.trim()
             ? body.sourceCustomerId.trim()
@@ -1004,15 +1125,18 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           res.status(400).json({ error: 'A valid single customer email address is required.' });
           return;
         }
-        if (rawUrl) {
+        let normalizedUrl: string | null = null;
+        if (rawUrlInput) {
+          const candidateUrl = /^https?:\/\//i.test(rawUrlInput) ? rawUrlInput : `https://${rawUrlInput}`;
           try {
-            const parsed = new URL(rawUrl);
+            const parsed = new URL(candidateUrl);
             if (!['http:', 'https:'].includes(parsed.protocol)) {
               res.status(400).json({ error: 'Website URL must use http:// or https://.' });
               return;
             }
+            normalizedUrl = parsed.toString();
           } catch {
-            res.status(400).json({ error: 'Invalid website URL format.' });
+            res.status(400).json({ error: 'Invalid website URL format. Example: https://example.com' });
             return;
           }
         }
@@ -1029,17 +1153,44 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         const id = `CUS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
         const client = requireConfiguredSupabase(envConfig);
 
+        // Guard against accidental duplicate creation (same email + website URL)
+        const { data: existingMatches } = await client
+          .from('customers')
+          .select('id, website_url')
+          .eq('normalized_email', normalized);
+
+        const normTargetUrl = (normalizedUrl || '').replace(/\/+$/, '').toLowerCase();
+        const dupHit = (existingMatches ?? []).find(
+          (row) => String(row.website_url || '').replace(/\/+$/, '').toLowerCase() === normTargetUrl
+        );
+        if (dupHit) {
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req),
+            action: 'CUSTOMER_DUPLICATE_BLOCKED',
+            entityType: 'customer',
+            entityId: String(dupHit.id),
+            details: `Prevented duplicate customer creation matching existing record ${dupHit.id}.`,
+          });
+          res.status(409).json({
+            error: `A customer record with this email and website URL already exists (${dupHit.id}).`,
+          });
+          return;
+        }
+
         const { data, error } = await client
           .from('customers')
           .insert({
             id,
             source_customer_id: sourceCustomerId,
-            website_url: rawUrl || null,
+            website_url: normalizedUrl,
             email: rawEmail,
             normalized_email: normalized,
             owner_name: ownerName,
             website_title: websiteTitle || null,
             subscription_plan: subscriptionPlan,
+            pwa_live_raw: 'TRUE',
+            app_installed_raw: 'TRUE',
             installation_status: 'LIVE',
             removal_status: 'ACTIVE',
             permission_state: dbPerm,
@@ -1057,7 +1208,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'CUSTOMER_ADDED',
           entityType: 'customer',
           entityId: id,
@@ -1067,6 +1218,170 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         res.status(201).json({ ok: true, customer: data });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to add customer.' });
+      }
+    }
+  );
+
+  /**
+   * DELETE /api/v1/customers/:id — Delete a single customer record cleanly (preserves suppressions & feedback)
+   */
+  router.delete(
+    '/customers/:id',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const customerId = String(req.params.id || '').trim();
+        if (!customerId) {
+          res.status(400).json({ error: 'Customer ID is required.' });
+          return;
+        }
+        const client = requireConfiguredSupabase(envConfig);
+        const { data: existing } = await client
+          .from('customers')
+          .select('id, email, website_url')
+          .eq('id', customerId)
+          .maybeSingle();
+
+        if (!existing) {
+          res.status(404).json({ error: 'Customer record not found.' });
+          return;
+        }
+
+        const { error } = await client.from('customers').delete().eq('id', customerId);
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'CUSTOMER_DELETED',
+          entityType: 'customer',
+          entityId: customerId,
+          details: `Deleted customer ${customerId} (${existing.email ?? 'no email'} · ${existing.website_url ?? 'no URL'}).`,
+        });
+
+        res.json({ ok: true, deletedId: customerId });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete customer.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/customers/bulk-delete — Delete selected customer IDs in one batch
+   */
+  router.post(
+    '/customers/bulk-delete',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const rawIds: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+        const ids: string[] = Array.from(
+          new Set<string>(rawIds.map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean))
+        ).slice(0, 200);
+
+        if (ids.length === 0) {
+          res.status(400).json({ error: 'Provide at least one customer ID to delete.' });
+          return;
+        }
+
+        const client = requireConfiguredSupabase(envConfig);
+        const { error } = await client.from('customers').delete().in('id', ids);
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'CUSTOMERS_BULK_DELETED',
+          entityType: 'customers',
+          entityId: ids[0],
+          details: `Deleted ${ids.length} selected customer record(s).`,
+        });
+
+        res.json({ ok: true, deletedCount: ids.length });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Bulk customer delete failed.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/customers/deduplicate — Remove duplicate customer rows sharing the same email + website URL,
+   * automatically keeping the best/most complete record (researched or earliest created).
+   */
+  router.post(
+    '/customers/deduplicate',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const client = requireConfiguredSupabase(envConfig);
+        const [custRes, researchRes, feedbackRes] = await Promise.all([
+          client.from('customers').select('id, normalized_email, website_url, website_title, created_at'),
+          client.from('customer_research').select('customer_id, research_status'),
+          client.from('feedback_responses').select('customer_id'),
+        ]);
+        if (custRes.error) throw new Error(custRes.error.message);
+
+        const researchedIds = new Set(
+          (researchRes.data ?? [])
+            .filter((r) => r.research_status === 'RESEARCHED' || r.research_status === 'MANUAL_OVERRIDE')
+            .map((r) => String(r.customer_id))
+        );
+        const anyResearchIds = new Set((researchRes.data ?? []).map((r) => String(r.customer_id)));
+        const feedbackIds = new Set((feedbackRes.data ?? []).map((f) => String(f.customer_id)));
+
+        const groups = new Map<string, Array<{ id: string; websiteTitle: string; createdAt: string }>>();
+        for (const c of custRes.data ?? []) {
+          const email = String(c.normalized_email || '').trim().toLowerCase();
+          const url = String(c.website_url || '').trim().replace(/\/+$/, '').toLowerCase();
+          if (!email && !url) continue;
+          const key = `${email}|${url}`;
+          const list = groups.get(key) ?? [];
+          list.push({
+            id: String(c.id),
+            websiteTitle: String(c.website_title || '').trim(),
+            createdAt: String(c.created_at || ''),
+          });
+          groups.set(key, list);
+        }
+
+        const idsToDelete: string[] = [];
+        let keptGroups = 0;
+        for (const list of groups.values()) {
+          if (list.length <= 1) continue;
+          keptGroups++;
+          list.sort((a, b) => {
+            const score = (item: typeof a) =>
+              (feedbackIds.has(item.id) ? 100 : 0) +
+              (researchedIds.has(item.id) ? 50 : anyResearchIds.has(item.id) ? 20 : 0) +
+              (item.websiteTitle ? 10 : 0);
+            const diff = score(b) - score(a);
+            if (diff !== 0) return diff;
+            return a.createdAt.localeCompare(b.createdAt);
+          });
+          for (let i = 1; i < list.length; i++) {
+            idsToDelete.push(list[i].id);
+          }
+        }
+
+        if (idsToDelete.length > 0) {
+          for (let i = 0; i < idsToDelete.length; i += 100) {
+            const chunk = idsToDelete.slice(i, i + 100);
+            const { error } = await client.from('customers').delete().in('id', chunk);
+            if (error) throw new Error(error.message);
+          }
+          await recordAuditEvent(client, {
+            actorEmail: req.adminUser!.email,
+            actorRole: getActorRole(req),
+            action: 'CUSTOMERS_DEDUPLICATED',
+            entityType: 'customers',
+            entityId: 'dedupe',
+            details: `Removed ${idsToDelete.length} duplicate customer record(s) across ${keptGroups} duplicate group(s).`,
+          });
+        }
+
+        res.json({ ok: true, removedCount: idsToDelete.length, duplicateGroupsCleaned: keptGroups });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Deduplication failed.' });
       }
     }
   );
@@ -1110,7 +1425,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'AUTHORIZATION_UPDATED',
           entityType: 'customer',
           entityId: customerId,
@@ -1185,7 +1500,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'REVIEWER',
+          actorRole: getActorRole(req),
           action: 'MANUAL_RESEARCH_UPDATED',
           entityType: 'customer_research',
           entityId: customerId,
@@ -1308,6 +1623,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         for (const cust of customersRes.data ?? []) {
           const normEmail = normalizeEmail(cust.normalized_email || cust.email);
           if (!normEmail || cust.removal_status === 'REMOVED' || cust.installation_status === 'REMOVED') continue;
+          if (isSubscriptionExpired(cust.expires_on_raw)) continue;
           if (campaignType === 'PRODUCT_UPDATE_NEWSLETTER' && !cust.newsletter_opt_in) continue;
           if (isSuppressedForCampaignType(supMap.get(normEmail), campaignType)) continue;
           if (seenEmails.has(normEmail)) continue;
@@ -1384,7 +1700,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'CAMPAIGN_CREATED',
           entityType: 'campaign',
           entityId: id,
@@ -1425,7 +1741,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: `CAMPAIGN_${status}`,
           entityType: 'campaign',
           entityId: campaignId,
@@ -1510,7 +1826,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'REVIEWER',
+          actorRole: getActorRole(req),
           action: wasApproved ? 'DRAFT_EDITED_APPROVAL_INVALIDATED' : 'DRAFT_EDITED',
           entityType: 'email_draft',
           entityId: draftId,
@@ -1560,7 +1876,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'REVIEWER',
+          actorRole: getActorRole(req),
           action: `DRAFT_${decision}`,
           entityType: 'email_draft',
           entityId: draftId,
@@ -1618,7 +1934,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'TEMPLATE_UPDATED',
           entityType: 'template',
           entityId: templateId,
@@ -1668,6 +1984,16 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           .select('*')
           .single();
         if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'MEDIA_ASSET_UPLOADED',
+          entityType: 'media_asset',
+          entityId: id,
+          details: `Registered media asset "${filename}" (${mimeType}, ${sizeBytes} bytes).`,
+        });
+
         res.status(201).json({ ok: true, asset: data });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to register media asset.' });
@@ -1684,6 +2010,16 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         const client = requireConfiguredSupabase(envConfig);
         const { error } = await client.from('media_assets').delete().eq('id', id);
         if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'MEDIA_ASSET_DELETED',
+          entityType: 'media_asset',
+          entityId: id,
+          details: `Deleted media asset ${id}.`,
+        });
+
         res.json({ ok: true, id });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete media asset.' });
@@ -1746,7 +2082,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'REVIEWER',
+          actorRole: getActorRole(req),
           action: 'MANUAL_EMAIL_REPLY_LOGGED',
           entityType: 'feedback_response',
           entityId: id,
@@ -1806,6 +2142,21 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           }
         }
 
+        const changes: string[] = [];
+        if (patch.triage_status) changes.push(`status=${String(patch.triage_status)}`);
+        if (typeof body.analystNotes === 'string') changes.push('analystNotes updated');
+        if (typeof body.backlogItemId === 'string') {
+          changes.push(body.backlogItemId ? `linked backlog ${body.backlogItemId}` : 'unlinked backlog');
+        }
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'FEEDBACK_TRIAGED',
+          entityType: 'feedback_response',
+          entityId: id,
+          details: `Updated feedback triage (${changes.join(', ') || 'tags/metadata'}).`,
+        });
+
         res.json({ ok: true, response: data });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update feedback triage.' });
@@ -1844,6 +2195,16 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           .select('*')
           .single();
         if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: getActorRole(req),
+          action: 'BACKLOG_ITEM_CREATED',
+          entityType: 'backlog_item',
+          entityId: id,
+          details: `Created backlog item "${title}" (${category}, priority=${priority}).`,
+        });
+
         res.status(201).json({ ok: true, item: data });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create backlog item.' });
@@ -1893,7 +2254,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'DELIVERY_UNKNOWN_RECONCILED',
           entityType: 'send_attempt',
           entityId: attemptId,
@@ -1926,7 +2287,7 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
 
         await recordAuditEvent(client, {
           actorEmail: req.adminUser!.email,
-          actorRole: 'ADMIN',
+          actorRole: getActorRole(req),
           action: 'SERVICE_TOKEN_REVOKED',
           entityType: 'service_token',
           entityId: tokenId,
@@ -1939,6 +2300,59 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
       }
     }
   );
+
+  /**
+   * POST /api/v1/audit-events/client — Log verified client-side actions (auth, CSV/JSON exports, clipboard copies, previews)
+   * Uses a strict action allowlist and derives actor identity & role strictly on the server.
+   */
+  router.post('/audit-events/client', async (req: Request, res: Response) => {
+    try {
+      const allowedClientActions = new Set([
+        'ADMIN_SIGNED_IN',
+        'ADMIN_SIGNED_OUT',
+        'DATA_EXPORTED',
+        'AUDIT_LOG_EXPORTED',
+        'DRAFT_COPIED_TO_CLIPBOARD',
+        'WORKSPACE_SYNC_REQUESTED',
+        'PUBLIC_PREVIEW_OPENED',
+      ]);
+      const action = typeof req.body?.action === 'string' ? req.body.action.trim().toUpperCase() : '';
+      if (!allowedClientActions.has(action)) {
+        res.status(400).json({ error: 'Unsupported client audit action.' });
+        return;
+      }
+      const entityType =
+        typeof req.body?.entityType === 'string' && req.body.entityType.trim()
+          ? req.body.entityType.trim().slice(0, 60)
+          : 'workspace';
+      const entityId =
+        typeof req.body?.entityId === 'string' && req.body.entityId.trim()
+          ? req.body.entityId.trim().slice(0, 120)
+          : 'workspace';
+      const details =
+        typeof req.body?.details === 'string' && req.body.details.trim()
+          ? req.body.details.trim().slice(0, 500)
+          : action;
+
+      const client = requireConfiguredSupabase(envConfig);
+      const member = await getMemberRoleByEmail(client, req.adminUser!.email);
+      const actorRole =
+        member?.role ?? (envConfig.supabase.adminAllowlistEmails.includes(req.adminUser!.email) ? 'OWNER' : 'ANALYST');
+
+      await recordAuditEvent(client, {
+        actorEmail: req.adminUser!.email,
+        actorRole,
+        action,
+        entityType,
+        entityId,
+        details,
+      });
+
+      res.status(201).json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to log audit event.' });
+    }
+  });
 
   return router;
 }

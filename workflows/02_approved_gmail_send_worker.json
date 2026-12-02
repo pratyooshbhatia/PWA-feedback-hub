@@ -72,7 +72,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ attemptId: $('Split Leased Jobs').item.json.attemptId, outcome: $json.id ? 'SENT' : ($json.error?.code === 'ETIMEDOUT' ? 'DELIVERY_UNKNOWN' : 'FAILED_SAFE'), gmailMessageId: $json.id || null, gmailThreadId: $json.threadId || null, errorMessage: $json.error?.message || null }) }}"
+        "jsonBody": "={{ JSON.stringify({ attemptId: $('Split Leased Jobs').item.json.attemptId, transport: 'gmail_oauth2', outcome: $json.id ? 'SENT' : ($json.error?.code === 'ETIMEDOUT' ? 'DELIVERY_UNKNOWN' : 'FAILED_SAFE'), gmailMessageId: $json.id || null, gmailThreadId: $json.threadId || null, errorMessage: $json.error?.message || null }) }}"
       }
     }
   ],

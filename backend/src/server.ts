@@ -34,6 +34,26 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// Structured request logging (redacts opaque public tokens; never logs Authorization headers or bodies)
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.method === 'OPTIONS' || req.path === '/api/health') {
+    next();
+    return;
+  }
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    const safePath = req.originalUrl
+      .split('?')[0]
+      .replace(/\/(feedback|unsubscribe)\/[^/]+/i, '/$1/[token]');
+    const actor = req.adminUser?.email ?? 'anonymous';
+    const durationMs = Date.now() - startedAt;
+    console.log(
+      `[http] ${req.method} ${safePath} -> ${res.statusCode} (${durationMs}ms, actor=${actor})`
+    );
+  });
+  next();
+});
+
 // Lightweight sliding-window rate limiter with bounded memory pruning
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 

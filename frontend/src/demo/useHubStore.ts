@@ -66,57 +66,114 @@ export function useHubStore(options: HubStoreOptions = {}) {
   const [needsMigration, setNeedsMigration] = useState(false);
   const [localSnapshotCache, setLocalSnapshotCache] = useState<Record<string, string>>({});
 
-  const refreshLiveWorkspace = useCallback(async () => {
-    if (!isLiveMode) return;
-    setLiveLoading(true);
-    setLiveError(null);
-    const res = await callAuthenticatedAdminApi<LiveBootstrapResponse>('/api/v1/workspace/bootstrap', 'GET');
-    setLiveLoading(false);
-    if (!res.ok || !res.data?.ok) {
-      const baseErr = res.data?.error || `Failed to load live workspace (HTTP ${res.status}).`;
-      const detail =
-        res.data?.details && !baseErr.includes(res.data.details) ? ` Details: ${res.data.details}` : '';
-      setLiveError(`${baseErr}${detail}`);
-      setNeedsMigration(Boolean(res.data?.needsMigration));
-      setState(createEmptyLiveHubState());
-      return;
-    }
-    setNeedsMigration(false);
-    if (res.data.serverEnv) {
-      setServerEnv(res.data.serverEnv);
-    }
-    const mapped = mapLiveBootstrapToHubState(res.data);
-    setState((prev) => ({
-      ...mapped,
-      backups: mapped.backups.map((b) => ({
-        ...b,
-        snapshotJson: localSnapshotCache[b.id] ?? prev.backups.find((pb) => pb.id === b.id)?.snapshotJson ?? b.snapshotJson,
-      })),
-    }));
-  }, [isLiveMode, localSnapshotCache]);
+  const notify = useCallback((tone: ToastNotice['tone'], message: string) => {
+    const id = makeToastId();
+    setToasts((prev) => [...prev.slice(-3), { id, tone, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 6000);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const logClientAction = useCallback(
+    async (
+      action:
+        | 'ADMIN_SIGNED_IN'
+        | 'ADMIN_SIGNED_OUT'
+        | 'DATA_EXPORTED'
+        | 'AUDIT_LOG_EXPORTED'
+        | 'DRAFT_COPIED_TO_CLIPBOARD'
+        | 'WORKSPACE_SYNC_REQUESTED'
+        | 'PUBLIC_PREVIEW_OPENED',
+      entityType: string,
+      entityId: string,
+      details: string
+    ) => {
+      if (!isLiveMode) return;
+      try {
+        await callAuthenticatedAdminApi('/api/v1/audit-events/client', 'POST', {
+          action,
+          entityType,
+          entityId,
+          details,
+        });
+      } catch {
+        // Non-blocking audit logging
+      }
+    },
+    [isLiveMode]
+  );
+
+  const refreshLiveWorkspace = useCallback(
+    async (showToast = false) => {
+      if (!isLiveMode) return;
+      if (showToast) {
+        void logClientAction(
+          'WORKSPACE_SYNC_REQUESTED',
+          'workspace',
+          'bootstrap',
+          'Triggered manual live database sync from header toolbar.'
+        );
+      }
+      setLiveLoading(true);
+      setLiveError(null);
+      const res = await callAuthenticatedAdminApi<LiveBootstrapResponse>('/api/v1/workspace/bootstrap', 'GET');
+      setLiveLoading(false);
+      if (!res.ok || !res.data?.ok) {
+        const baseErr = res.data?.error || `Failed to load live workspace (HTTP ${res.status}).`;
+        const detail =
+          res.data?.details && !baseErr.includes(res.data.details) ? ` Details: ${res.data.details}` : '';
+        const fullErr = `${baseErr}${detail}`;
+        setLiveError(fullErr);
+        setNeedsMigration(Boolean(res.data?.needsMigration));
+        setState(createEmptyLiveHubState());
+        if (showToast) notify('error', fullErr);
+        return;
+      }
+      setNeedsMigration(false);
+      if (res.data.serverEnv) {
+        setServerEnv(res.data.serverEnv);
+      }
+      const mapped = mapLiveBootstrapToHubState(res.data);
+      setState((prev) => ({
+        ...mapped,
+        backups: mapped.backups.map((b) => ({
+          ...b,
+          snapshotJson: localSnapshotCache[b.id] ?? prev.backups.find((pb) => pb.id === b.id)?.snapshotJson ?? b.snapshotJson,
+        })),
+      }));
+      if (showToast) {
+        notify('success', `Synced live workspace (${mapped.customers.length} customers, ${mapped.campaigns.length} campaigns).`);
+      }
+    },
+    [isLiveMode, localSnapshotCache, logClientAction, notify]
+  );
 
   useEffect(() => {
     if (isLiveMode) {
       setState(createEmptyLiveHubState());
+      if (options.authEmail && typeof window !== 'undefined') {
+        const key = `pwa_hub_signin_logged:${options.authEmail.toLowerCase()}`;
+        if (!window.sessionStorage.getItem(key)) {
+          window.sessionStorage.setItem(key, new Date().toISOString());
+          void logClientAction(
+            'ADMIN_SIGNED_IN',
+            'auth_session',
+            options.authEmail.toLowerCase(),
+            `Signed in to live workspace (${window.location.origin}).`
+          );
+        }
+      }
       void refreshLiveWorkspace();
     } else {
       setLiveError(null);
       setNeedsMigration(false);
       setState(createEmptyLiveHubState());
     }
-  }, [isLiveMode, options.authEmail, refreshLiveWorkspace]);
-
-  const notify = useCallback((tone: ToastNotice['tone'], message: string) => {
-    const id = makeToastId();
-    setToasts((prev) => [...prev.slice(-3), { id, tone, message }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  }, [isLiveMode, logClientAction, options.authEmail, refreshLiveWorkspace]);
 
   const activeMember = useMemo(
     () => state.members.find((m) => m.id === state.activeMemberId) ?? state.members[0],
@@ -139,22 +196,96 @@ export function useHubStore(options: HubStoreOptions = {}) {
       permissionState: ContactPermissionState;
       newsletterOptIn: boolean;
       notes: string;
-    }): Promise<boolean> => {
+    }): Promise<{ ok: boolean; error?: string }> => {
       if (!can('manage_customers')) {
-        notify('error', 'Your role cannot add customers.');
-        return false;
+        const msg = 'Your role cannot add customers.';
+        notify('error', msg);
+        return { ok: false, error: msg };
       }
       const res = await callAuthenticatedAdminApi<{ ok?: boolean; error?: string }>('/api/v1/customers', 'POST', payload);
       if (!res.ok) {
-        notify('error', res.data?.error || 'Could not add customer to Supabase.');
-        return false;
+        const msg = res.data?.error || `Could not add customer (HTTP ${res.status || 'network error'}).`;
+        notify('error', msg);
+        return { ok: false, error: msg };
       }
       notify('success', `Customer "${payload.websiteTitle || payload.email}" saved to Supabase.`);
+      await refreshLiveWorkspace();
+      return { ok: true };
+    },
+    [can, notify, refreshLiveWorkspace]
+  );
+
+  const deleteCustomer = useCallback(
+    async (customerId: string): Promise<boolean> => {
+      if (!can('manage_customers')) {
+        notify('error', 'Your role cannot delete customer records.');
+        return false;
+      }
+      const res = await callAuthenticatedAdminApi<{ ok?: boolean; error?: string }>(
+        `/api/v1/customers/${encodeURIComponent(customerId)}`,
+        'DELETE'
+      );
+      if (!res.ok) {
+        notify('error', res.data?.error || 'Could not delete customer record.');
+        return false;
+      }
+      notify('success', `Deleted customer record ${customerId}.`);
       await refreshLiveWorkspace();
       return true;
     },
     [can, notify, refreshLiveWorkspace]
   );
+
+  const bulkDeleteCustomers = useCallback(
+    async (customerIds: string[]): Promise<boolean> => {
+      if (!can('manage_customers')) {
+        notify('error', 'Your role cannot delete customer records.');
+        return false;
+      }
+      if (customerIds.length === 0) return false;
+      const res = await callAuthenticatedAdminApi<{ ok?: boolean; deletedCount?: number; error?: string }>(
+        '/api/v1/customers/bulk-delete',
+        'POST',
+        { ids: customerIds }
+      );
+      if (!res.ok) {
+        notify('error', res.data?.error || 'Bulk delete failed.');
+        return false;
+      }
+      notify('success', `Deleted ${res.data?.deletedCount ?? customerIds.length} customer record(s).`);
+      await refreshLiveWorkspace();
+      return true;
+    },
+    [can, notify, refreshLiveWorkspace]
+  );
+
+  const deduplicateCustomers = useCallback(async (): Promise<boolean> => {
+    if (!can('manage_customers')) {
+      notify('error', 'Your role cannot deduplicate customers.');
+      return false;
+    }
+    const res = await callAuthenticatedAdminApi<{
+      ok?: boolean;
+      removedCount?: number;
+      duplicateGroupsCleaned?: number;
+      error?: string;
+    }>('/api/v1/customers/deduplicate', 'POST', {});
+    if (!res.ok) {
+      notify('error', res.data?.error || 'Duplicate removal failed.');
+      return false;
+    }
+    const removed = res.data?.removedCount ?? 0;
+    if (removed === 0) {
+      notify('info', 'No duplicate customer records were found.');
+    } else {
+      notify(
+        'success',
+        `Removed ${removed} duplicate customer record${removed === 1 ? '' : 's'} (kept the most complete record in each group).`
+      );
+    }
+    await refreshLiveWorkspace();
+    return true;
+  }, [can, notify, refreshLiveWorkspace]);
 
   const updateCustomerAuthorization = useCallback(
     async (
@@ -162,10 +293,10 @@ export function useHubStore(options: HubStoreOptions = {}) {
       permissionState: ContactPermissionState,
       newsletterOptIn: boolean,
       notes: string
-    ) => {
+    ): Promise<boolean> => {
       if (!can('manage_customers')) {
         notify('error', 'Your current role cannot modify contact authorization.');
-        return;
+        return false;
       }
       const res = await callAuthenticatedAdminApi<{ ok?: boolean; error?: string }>(
         `/api/v1/customers/${encodeURIComponent(customerId)}/authorization`,
@@ -174,16 +305,17 @@ export function useHubStore(options: HubStoreOptions = {}) {
       );
       if (!res.ok) {
         notify('error', res.data?.error || 'Failed to update contact authorization in Supabase.');
-        return;
+        return false;
       }
       notify('success', `Contact authorization saved for ${customerId}.`);
       await refreshLiveWorkspace();
+      return true;
     },
     [can, notify, refreshLiveWorkspace]
   );
 
   const syncSanitizedSheet = useCallback(
-    async (range = 'A1:Z5000'): Promise<boolean> => {
+    async (range = 'A1:AZ5000'): Promise<boolean> => {
       if (!can('manage_customers')) {
         notify('error', 'Your role cannot run customer imports.');
         return false;
@@ -1052,12 +1184,16 @@ export function useHubStore(options: HubStoreOptions = {}) {
     liveError,
     needsMigration,
     refreshLiveWorkspace,
+    logClientAction,
     activeMember,
     can,
     toasts,
     notify,
     dismissToast,
     addCustomer,
+    deleteCustomer,
+    bulkDeleteCustomers,
+    deduplicateCustomers,
     updateCustomerAuthorization,
     syncSanitizedSheet,
     runLiveWebsiteResearch,

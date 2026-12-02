@@ -129,6 +129,14 @@ export function createPublicRoutes(envConfig: BackendEnvConfig): Router {
         .maybeSingle();
 
       if (existingResponse) {
+        await recordAuditEvent(client, {
+          actorEmail: 'public_feedback_token',
+          actorRole: 'CUSTOMER_PUBLIC',
+          action: 'FEEDBACK_DUPLICATE_IGNORED',
+          entityType: 'feedback_response',
+          entityId: String(existingResponse.id),
+          details: `Ignored duplicate native feedback submission for invitation ${invitation.id}.`,
+        });
         res.status(200).json({
           ok: true,
           duplicate: true,

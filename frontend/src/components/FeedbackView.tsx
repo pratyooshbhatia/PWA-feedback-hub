@@ -50,6 +50,9 @@ export function FeedbackView({ store }: FeedbackViewProps) {
   const [newBacklogTitle, setNewBacklogTitle] = useState('');
   const [newBacklogCat, setNewBacklogCat] = useState<FeedbackTag>('feature_request');
   const [newBacklogPriority, setNewBacklogPriority] = useState<'high' | 'medium' | 'low'>('medium');
+  const [savingNote, setSavingNote] = useState(false);
+  const [savingReply, setSavingReply] = useState(false);
+  const [savingBacklog, setSavingBacklog] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -138,6 +141,12 @@ export function FeedbackView({ store }: FeedbackViewProps) {
       'pwa-feedback-hub-responses.csv',
       buildSafeCsv(headers, rows),
       'text/csv;charset=utf-8'
+    );
+    void store.logClientAction(
+      'DATA_EXPORTED',
+      'feedback_responses',
+      `csv:${filtered.length}`,
+      `Exported ${filtered.length} feedback response(s) to sanitized CSV.`
     );
     notify('success', `Exported ${filtered.length} responses with formula-injection protection.`);
   };
@@ -438,13 +447,18 @@ export function FeedbackView({ store }: FeedbackViewProps) {
                       className="flex-1 px-3 py-1.5 border border-slate-300 rounded-md"
                     />
                     <button
-                      disabled={!canTriage}
-                      onClick={() =>
-                        store.updateFeedbackTriage(activeResponse.id, { analystNotes: notesDraft })
-                      }
+                      disabled={!canTriage || savingNote}
+                      onClick={async () => {
+                        setSavingNote(true);
+                        try {
+                          await store.updateFeedbackTriage(activeResponse.id, { analystNotes: notesDraft });
+                        } finally {
+                          setSavingNote(false);
+                        }
+                      }}
                       className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
                     >
-                      Save Note
+                      {savingNote ? 'Saving…' : 'Save Note'}
                     </button>
                   </div>
                 </div>
@@ -609,24 +623,30 @@ export function FeedbackView({ store }: FeedbackViewProps) {
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  store.logManualEmailReply({
-                    customerId: replyCustomerId,
-                    campaignId: replyCampaignId,
-                    rating: replyRating ? (Number(replyRating) as 1 | 2 | 3 | 4 | 5) : null,
-                    workingWell: replyWell,
-                    difficulties: replyDiff,
-                    featureRequests: replyFeat,
-                    followUpConsent: replyFollowUp,
-                  });
-                  setReplyWell('');
-                  setReplyDiff('');
-                  setReplyFeat('');
-                  setShowReplyModal(false);
+                disabled={savingReply}
+                onClick={async () => {
+                  setSavingReply(true);
+                  try {
+                    await store.logManualEmailReply({
+                      customerId: replyCustomerId,
+                      campaignId: replyCampaignId,
+                      rating: replyRating ? (Number(replyRating) as 1 | 2 | 3 | 4 | 5) : null,
+                      workingWell: replyWell,
+                      difficulties: replyDiff,
+                      featureRequests: replyFeat,
+                      followUpConsent: replyFollowUp,
+                    });
+                    setReplyWell('');
+                    setReplyDiff('');
+                    setReplyFeat('');
+                    setShowReplyModal(false);
+                  } finally {
+                    setSavingReply(false);
+                  }
                 }}
-                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Save Gmail Reply
+                {savingReply ? 'Saving…' : 'Save Gmail Reply'}
               </button>
             </div>
           </div>
@@ -688,15 +708,20 @@ export function FeedbackView({ store }: FeedbackViewProps) {
                 Cancel
               </button>
               <button
-                disabled={!newBacklogTitle.trim()}
-                onClick={() => {
-                  store.createBacklogItem(newBacklogTitle, newBacklogCat, newBacklogPriority);
-                  setNewBacklogTitle('');
-                  setShowBacklogModal(false);
+                disabled={!newBacklogTitle.trim() || savingBacklog}
+                onClick={async () => {
+                  setSavingBacklog(true);
+                  try {
+                    await store.createBacklogItem(newBacklogTitle, newBacklogCat, newBacklogPriority);
+                    setNewBacklogTitle('');
+                    setShowBacklogModal(false);
+                  } finally {
+                    setSavingBacklog(false);
+                  }
                 }}
                 className="px-3.5 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Create Item
+                {savingBacklog ? 'Creating…' : 'Create Item'}
               </button>
             </div>
           </div>

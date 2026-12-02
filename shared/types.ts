@@ -381,21 +381,27 @@ export interface BackupSnapshot {
   errorMessage: string | null;
 }
 
+export type AuditActorRole = WorkspaceRole | 'N8N_WORKER' | 'CUSTOMER_PUBLIC' | 'SYSTEM';
+
+export type AuditCategory =
+  | 'auth'
+  | 'import'
+  | 'research'
+  | 'draft'
+  | 'campaign'
+  | 'feedback'
+  | 'suppression'
+  | 'team'
+  | 'settings'
+  | 'backup'
+  | 'export';
+
 export interface AuditEvent {
   id: string;
   at: string;
   actorName: string;
-  actorRole: WorkspaceRole;
-  category:
-    | 'import'
-    | 'research'
-    | 'draft'
-    | 'campaign'
-    | 'feedback'
-    | 'suppression'
-    | 'team'
-    | 'settings'
-    | 'backup';
+  actorRole: AuditActorRole;
+  category: AuditCategory;
   action: string;
   targetId: string;
   summary: string;

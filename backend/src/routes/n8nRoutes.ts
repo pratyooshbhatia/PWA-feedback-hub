@@ -45,6 +45,14 @@ function requireN8nScope(envConfig: BackendEnvConfig, requiredScope: ServiceToke
       );
 
       if (!verified) {
+        await recordAuditEvent(client, {
+          actorEmail: 'unknown-n8n-caller',
+          actorRole: 'N8N_WORKER',
+          action: 'N8N_AUTH_REJECTED',
+          entityType: 'service_token',
+          entityId: requiredScope,
+          details: `Rejected invalid, expired, or wrong-scope Bearer token on ${req.path} (required scope: ${requiredScope}).`,
+        });
         res.status(403).json({ error: `Invalid, expired, or wrong-scope service token for ${requiredScope}.` });
         return;
       }
@@ -86,6 +94,14 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
         sheetResult.sanitizedRows,
         sheetResult.duplicateEmailGroups
       );
+      await recordAuditEvent(client, {
+        actorEmail: 'local-n8n-sync-worker',
+        actorRole: 'N8N_WORKER',
+        action: 'N8N_SHEET_SYNC_COMPLETED',
+        entityType: 'customers',
+        entityId: sheetId,
+        details: `Scheduled n8n sheet sync upserted ${dbResult.upserted} row(s), flagged ${dbResult.markedSourceDeleted} source-deleted, stripped ${sheetResult.ignoredSensitiveColumns.length} sensitive column(s).`,
+      });
       res.json({ ok: true, ...dbResult, ignoredSensitiveColumns: sheetResult.ignoredSensitiveColumns });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'n8n sheet sync failed.' });
@@ -180,6 +196,14 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
               isSuppressedForCampaignType(String(suppression.scope), campaign.campaign_type as CampaignType)
             ) {
               await client.from('email_drafts').update({ status: 'BLOCKED_SUPPRESSED' }).eq('id', draft.id);
+              await recordAuditEvent(client, {
+                actorEmail: workerId,
+                actorRole: 'N8N_WORKER',
+                action: 'DRAFT_BLOCKED_SUPPRESSED',
+                entityType: 'email_draft',
+                entityId: String(draft.id),
+                details: `Blocked draft during send lease because recipient is suppressed (${suppression.scope}).`,
+              });
               continue;
             }
 
@@ -195,6 +219,14 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
 
             if (recomputed !== draft.approved_content_hash) {
               await client.from('email_drafts').update({ status: 'INVALIDATED' }).eq('id', draft.id);
+              await recordAuditEvent(client, {
+                actorEmail: workerId,
+                actorRole: 'N8N_WORKER',
+                action: 'DRAFT_INVALIDATED_HASH',
+                entityType: 'email_draft',
+                entityId: String(draft.id),
+                details: 'Invalidated draft during send lease because content hash no longer matches approved hash.',
+              });
               continue;
             }
 
@@ -233,6 +265,15 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
 
             await client.from('email_drafts').update({ status: 'SENDING' }).eq('id', draft.id);
 
+            await recordAuditEvent(client, {
+              actorEmail: workerId,
+              actorRole: 'N8N_WORKER',
+              action: 'SEND_JOB_LEASED',
+              entityType: 'send_attempt',
+              entityId: attemptId,
+              details: `Leased ${isTestCampaign ? 'test' : 'live'} send job for campaign ${campaign.id} (draft ${draft.id} v${draft.approved_version}).`,
+            });
+
             leasedJobs.push({
               attemptId,
               idempotencyKey,
@@ -242,7 +283,9 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
               subject: isTestCampaign ? `[TEST MODE] ${draft.subject}` : draft.subject,
               bodyText: draft.rendered_body,
               senderFromEmail: sender?.from_email || null,
+              replyTo: sender?.reply_to_email || sender?.from_email || null,
               senderDisplayName: sender?.display_name || null,
+              senderProviderType: sender?.provider_type || 'personal_gmail',
               n8nCredentialName: sender?.n8n_credential_name || null,
               leaseExpiresAt,
             });
@@ -272,8 +315,29 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
       try {
         const attemptId = typeof req.body?.attemptId === 'string' ? req.body.attemptId.trim() : '';
         const outcome = String(req.body?.outcome || '');
-        const gmailMessageId = typeof req.body?.gmailMessageId === 'string' ? req.body.gmailMessageId.trim() : null;
-        const gmailThreadId = typeof req.body?.gmailThreadId === 'string' ? req.body.gmailThreadId.trim() : null;
+        const rawMessageId =
+          typeof req.body?.gmailMessageId === 'string' && req.body.gmailMessageId.trim()
+            ? req.body.gmailMessageId.trim()
+            : typeof req.body?.providerMessageId === 'string' && req.body.providerMessageId.trim()
+            ? req.body.providerMessageId.trim()
+            : null;
+        const gmailMessageId = rawMessageId ? rawMessageId.slice(0, 255) : null;
+        const gmailThreadId =
+          typeof req.body?.gmailThreadId === 'string' && req.body.gmailThreadId.trim()
+            ? req.body.gmailThreadId.trim().slice(0, 255)
+            : null;
+        const allowedTransports = [
+          'gmail_oauth2',
+          'gmail_smtp',
+          'google_workspace_mcp',
+          'workspace_cli',
+          'custom_smtp',
+        ] as const;
+        const transport =
+          typeof req.body?.transport === 'string' &&
+          (allowedTransports as readonly string[]).includes(req.body.transport.trim())
+            ? req.body.transport.trim()
+            : 'gmail_oauth2';
         const errorMessage = typeof req.body?.errorMessage === 'string' ? req.body.errorMessage.slice(0, 500) : null;
 
         if (!attemptId || !['SENT', 'FAILED_SAFE', 'DELIVERY_UNKNOWN'].includes(outcome)) {
@@ -315,11 +379,11 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
           entityId: attemptId,
           details:
             outcome === 'SENT'
-              ? `Accepted by Gmail (msg=${gmailMessageId ?? 'n/a'}, thread=${gmailThreadId ?? 'n/a'}).`
-              : `Outcome ${outcome}: ${errorMessage || 'Manual check required before retry.'}`,
+              ? `Accepted via ${transport} (msg=${gmailMessageId ?? 'n/a'}, thread=${gmailThreadId ?? 'n/a'}).`
+              : `Outcome ${outcome} via ${transport}: ${errorMessage || 'Manual check required before retry.'}`,
         });
 
-        res.json({ ok: true, attemptId, outcome });
+        res.json({ ok: true, attemptId, outcome, transport });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Report delivery outcome failed.' });
       }
@@ -419,6 +483,16 @@ export function createN8nRoutes(envConfig: BackendEnvConfig): Router {
         );
 
         if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: 'local-n8n-reply-sync',
+          actorRole: 'N8N_WORKER',
+          action: 'N8N_GMAIL_REPLY_INGESTED',
+          entityType: 'feedback_response',
+          entityId: responseId,
+          details: `Ingested direct Gmail thread reply (thread=${gmailThreadId}, campaign=${matchedSend.campaign_id}).`,
+        });
+
         res.status(201).json({ ok: true, responseId, gmailThreadId });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'v2 thread reply ingestion failed.' });

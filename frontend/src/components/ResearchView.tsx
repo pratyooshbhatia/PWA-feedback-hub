@@ -14,14 +14,18 @@ export function ResearchView({ store }: ResearchViewProps) {
     state.researchResults[0]?.customerId ?? state.customers[0]?.id ?? ''
   );
   const [editing, setEditing] = useState(false);
+  const [runningResearch, setRunningResearch] = useState(false);
+  const [savingManual, setSavingManual] = useState(false);
   const [bizName, setBizName] = useState('');
   const [bizCat, setBizCat] = useState('');
   const [bizSummary, setBizSummary] = useState('');
   const [obsFact, setObsFact] = useState('');
   const [obsExcerpt, setObsExcerpt] = useState('');
 
-  const selectedCustomer = state.customers.find((c) => c.id === selectedCustomerId);
-  const selectedResearch = state.researchResults.find((r) => r.customerId === selectedCustomerId);
+  const selectedCustomer = state.customers.find((c) => c.id === selectedCustomerId) ?? state.customers[0];
+  const selectedResearch = selectedCustomer
+    ? state.researchResults.find((r) => r.customerId === selectedCustomer.id)
+    : undefined;
 
   const startManualEdit = () => {
     setBizName(selectedResearch?.businessName ?? selectedCustomer?.websiteTitle ?? '');
@@ -32,16 +36,31 @@ export function ResearchView({ store }: ResearchViewProps) {
     setEditing(true);
   };
 
-  const saveManualEdit = () => {
-    if (!selectedCustomer) return;
-    store.updateResearchManual(selectedCustomer.id, {
-      businessName: bizName,
-      businessCategory: bizCat,
-      businessSummary: bizSummary,
-      observationFact: obsFact,
-      observationExcerpt: obsExcerpt,
-    });
-    setEditing(false);
+  const saveManualEdit = async () => {
+    if (!selectedCustomer || savingManual) return;
+    setSavingManual(true);
+    try {
+      await store.updateResearchManual(selectedCustomer.id, {
+        businessName: bizName,
+        businessCategory: bizCat,
+        businessSummary: bizSummary,
+        observationFact: obsFact,
+        observationExcerpt: obsExcerpt,
+      });
+      setEditing(false);
+    } finally {
+      setSavingManual(false);
+    }
+  };
+
+  const handleRunLiveResearch = async () => {
+    if (!selectedCustomer || runningResearch) return;
+    setRunningResearch(true);
+    try {
+      await store.runLiveWebsiteResearch([selectedCustomer.id]);
+    } finally {
+      setRunningResearch(false);
+    }
   };
 
   const greeting = selectedCustomer
@@ -80,7 +99,7 @@ export function ResearchView({ store }: ResearchViewProps) {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-900 truncate">
-                    {c.websiteTitle ?? c.id}
+                    {res?.businessName || c.websiteTitle || c.id}
                   </span>
                   <span
                     className={`text-[11px] font-medium shrink-0 ${
@@ -134,12 +153,12 @@ export function ResearchView({ store }: ResearchViewProps) {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => void store.runLiveWebsiteResearch([selectedCustomer.id])}
-                  disabled={!canEdit || !selectedCustomer.websiteUrl}
+                  onClick={() => void handleRunLiveResearch()}
+                  disabled={!canEdit || !selectedCustomer.websiteUrl || runningResearch}
                   className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Run Live Research
+                  <RefreshCw className={`w-3.5 h-3.5 ${runningResearch ? 'animate-spin' : ''}`} />
+                  {runningResearch ? 'Researching…' : 'Run Live Research'}
                 </button>
                 <button
                   onClick={startManualEdit}
@@ -235,10 +254,11 @@ export function ResearchView({ store }: ResearchViewProps) {
                     Cancel
                   </button>
                   <button
-                    onClick={saveManualEdit}
-                    className="px-3 py-1.5 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700"
+                    onClick={() => void saveManualEdit()}
+                    disabled={savingManual}
+                    className="px-3 py-1.5 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 disabled:opacity-40"
                   >
-                    Save Manual Research
+                    {savingManual ? 'Saving…' : 'Save Manual Research'}
                   </button>
                 </div>
               </div>

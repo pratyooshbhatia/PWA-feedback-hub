@@ -31,6 +31,8 @@ export function CampaignsView({ store }: CampaignsViewProps) {
   const [typeFilter, setTypeFilter] = useState<'ALL' | CampaignType>('ALL');
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>(state.campaigns[0]?.id ?? '');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creatingCampaign, setCreatingCampaign] = useState(false);
+  const [runningDryRun, setRunningDryRun] = useState(false);
   const [dryRunCampaign, setDryRunCampaign] = useState<Campaign | null>(null);
 
   // Create form state
@@ -96,18 +98,29 @@ export function CampaignsView({ store }: CampaignsViewProps) {
     return { eligible, excluded, suppressed, duplicates, approvedCount: approvedDrafts.length, estDays };
   }, [dryRunCampaign, state.customers, state.drafts, state.suppressions]);
 
-  const handleCreate = () => {
-    if (!newName.trim()) return;
-    store.createCampaign({
-      name: newName,
-      campaignType: newType,
-      templateVersionId: newTemplateId,
-      senderProfileId: newSenderId,
-      dailyCap: newCap,
-      timezone: 'Asia/Kolkata',
-    });
-    setNewName('');
-    setShowCreateModal(false);
+  const handleCreate = async () => {
+    if (!newName.trim() || creatingCampaign) return;
+    setCreatingCampaign(true);
+    try {
+      const resolvedTemplateId = newTemplateId || state.templates[0]?.id || '';
+      const resolvedSenderId =
+        newSenderId ||
+        state.senderProfiles.find((s) => s.isDefault)?.id ||
+        state.senderProfiles[0]?.id ||
+        '';
+      await store.createCampaign({
+        name: newName.trim(),
+        campaignType: newType,
+        templateVersionId: resolvedTemplateId,
+        senderProfileId: resolvedSenderId,
+        dailyCap: newCap,
+        timezone: 'Asia/Kolkata',
+      });
+      setNewName('');
+      setShowCreateModal(false);
+    } finally {
+      setCreatingCampaign(false);
+    }
   };
 
   return (
@@ -419,14 +432,19 @@ export function CampaignsView({ store }: CampaignsViewProps) {
                 Close
               </button>
               <button
-                disabled={!canManage}
+                disabled={!canManage || runningDryRun}
                 onClick={async () => {
-                  await store.runLiveDryRun(dryRunCampaign.id);
-                  setDryRunCampaign(null);
+                  setRunningDryRun(true);
+                  try {
+                    await store.runLiveDryRun(dryRunCampaign.id);
+                    setDryRunCampaign(null);
+                  } finally {
+                    setRunningDryRun(false);
+                  }
                 }}
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Verify Live Dry-Run in Supabase
+                {runningDryRun ? 'Verifying…' : 'Verify Live Dry-Run in Supabase'}
               </button>
             </div>
           </div>
@@ -514,11 +532,11 @@ export function CampaignsView({ store }: CampaignsViewProps) {
                 Cancel
               </button>
               <button
-                onClick={handleCreate}
-                disabled={!newName.trim()}
+                onClick={() => void handleCreate()}
+                disabled={!newName.trim() || creatingCampaign}
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Create Draft Cohort
+                {creatingCampaign ? 'Creating…' : 'Create Draft Cohort'}
               </button>
             </div>
           </div>

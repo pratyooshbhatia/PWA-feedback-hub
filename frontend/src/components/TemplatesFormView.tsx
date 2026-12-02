@@ -27,6 +27,7 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
   const [typography, setTypography] = useState<TypographyConfig>(activeTpl.typography);
   const [mediaIds, setMediaIds] = useState<string[]>(activeTpl.mediaAssetIds);
   const [previewSample, setPreviewSample] = useState<'fitness' | 'fashion' | 'travel'>('fitness');
+  const [savingTemplate, setSavingTemplate] = useState(false);
 
   const switchTemplate = (id: string) => {
     const t = state.templates.find((x) => x.id === id);
@@ -278,20 +279,25 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
 
             <div className="flex justify-end pt-2 border-t border-slate-200">
               <button
-                disabled={!canEdit}
-                onClick={() =>
-                  store.updateTemplate(activeTpl.id, {
-                    subject,
-                    fixedBody,
-                    format,
-                    includeOptOutUrl,
-                    typography,
-                    mediaAssetIds: mediaIds,
-                  })
-                }
+                disabled={!canEdit || savingTemplate}
+                onClick={async () => {
+                  setSavingTemplate(true);
+                  try {
+                    await store.updateTemplate(activeTpl.id, {
+                      subject,
+                      fixedBody,
+                      format,
+                      includeOptOutUrl,
+                      typography,
+                      mediaAssetIds: mediaIds,
+                    });
+                  } finally {
+                    setSavingTemplate(false);
+                  }
+                }}
                 className="px-4 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Save New Template Version
+                {savingTemplate ? 'Saving…' : 'Save New Template Version'}
               </button>
             </div>
           </div>

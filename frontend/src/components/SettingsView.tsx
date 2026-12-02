@@ -70,6 +70,7 @@ export function SettingsView({ store }: SettingsViewProps) {
   // Restore preview modal
   const [restorePreview, setRestorePreview] = useState<BackupSnapshot | null>(null);
   const [restoreConfirmText, setRestoreConfirmText] = useState('');
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const handleExportCategory = (category: string, format: 'json' | 'csv') => {
     if (!can('export_csv') && !can('manage_backups')) {
@@ -95,6 +96,12 @@ export function SettingsView({ store }: SettingsViewProps) {
         `pwa-feedback-hub-${category}-${stamp}.json`,
         JSON.stringify({ exportedAt: new Date().toISOString(), secretsExcluded: true, data: map[category] }, null, 2),
         'application/json'
+      );
+      void store.logClientAction(
+        'DATA_EXPORTED',
+        category,
+        `json:${category}`,
+        `Exported ${category} JSON archive (provider secrets excluded).`
       );
       notify('success', `Exported ${category} JSON (provider secrets excluded).`);
       return;
@@ -137,6 +144,12 @@ export function SettingsView({ store }: SettingsViewProps) {
       );
       triggerFileDownload(`pwa-feedback-hub-customers-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
     }
+    void store.logClientAction(
+      'DATA_EXPORTED',
+      category,
+      `csv:${category}`,
+      `Exported ${category} CSV with formula-injection sanitization.`
+    );
     notify('success', `Exported ${category} CSV with formula-injection protection.`);
   };
 
@@ -307,16 +320,21 @@ export function SettingsView({ store }: SettingsViewProps) {
                 </select>
               </div>
               <button
-                disabled={!can('manage_team') || !memberName.trim() || !memberEmail.trim()}
-                onClick={() => {
-                  store.addWorkspaceMember(memberName, memberEmail, memberRole);
-                  setMemberName('');
-                  setMemberEmail('');
+                disabled={!can('manage_team') || !memberName.trim() || !memberEmail.trim() || busyAction === 'member'}
+                onClick={async () => {
+                  setBusyAction('member');
+                  try {
+                    await store.addWorkspaceMember(memberName, memberEmail, memberRole);
+                    setMemberName('');
+                    setMemberEmail('');
+                  } finally {
+                    setBusyAction(null);
+                  }
                 }}
                 className="px-3.5 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 inline-flex items-center justify-center gap-1 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Add Member
+                {busyAction === 'member' ? 'Adding…' : 'Add Member'}
               </button>
             </div>
           </section>
@@ -491,27 +509,32 @@ export function SettingsView({ store }: SettingsViewProps) {
                 />
               </div>
               <button
-                disabled={!can('manage_models_and_tokens') || !senderLabel.trim() || !senderEmail.trim()}
-                onClick={() => {
-                  store.addOrSwitchSenderProfile({
-                    type: 'add',
-                    profile: {
-                      label: senderLabel.trim(),
-                      displayName: senderDisplay.trim() || senderLabel.trim(),
-                      fromEmail: senderEmail.trim(),
-                      replyToEmail: senderEmail.trim(),
-                      signature: senderSig,
-                      providerType: senderEmail.includes('@gmail.com') ? 'personal_gmail' : 'business_mailbox',
-                      n8nCredentialName: 'Pending n8n OAuth2 Credential',
-                    },
-                  });
-                  setSenderLabel('');
-                  setSenderDisplay('');
-                  setSenderEmail('');
+                disabled={!can('manage_models_and_tokens') || !senderLabel.trim() || !senderEmail.trim() || busyAction === 'sender'}
+                onClick={async () => {
+                  setBusyAction('sender');
+                  try {
+                    await store.addOrSwitchSenderProfile({
+                      type: 'add',
+                      profile: {
+                        label: senderLabel.trim(),
+                        displayName: senderDisplay.trim() || senderLabel.trim(),
+                        fromEmail: senderEmail.trim(),
+                        replyToEmail: senderEmail.trim(),
+                        signature: senderSig,
+                        providerType: senderEmail.includes('@gmail.com') ? 'personal_gmail' : 'business_mailbox',
+                        n8nCredentialName: 'Pending n8n OAuth2 Credential',
+                      },
+                    });
+                    setSenderLabel('');
+                    setSenderDisplay('');
+                    setSenderEmail('');
+                  } finally {
+                    setBusyAction(null);
+                  }
                 }}
                 className="px-3 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 whitespace-nowrap"
               >
-                Add Sender Profile
+                {busyAction === 'sender' ? 'Adding…' : 'Add Sender Profile'}
               </button>
             </div>
           </section>
@@ -557,14 +580,21 @@ export function SettingsView({ store }: SettingsViewProps) {
                 </div>
               </div>
             </div>
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-1 text-slate-600">
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-1.5 text-slate-600">
               <p className="font-semibold text-slate-900">
-                Direct Gmail Reply Sync (v2 Optional — Currently Disabled)
+                Transport-Agnostic Sending &amp; Google Workspace Compliance Posture
               </p>
               <p>
-                V1 uses minimum <strong>send-only</strong> Gmail OAuth scope in n8n and 1-click manual reply logging so
-                your personal inbox is never read. When you separately approve v2 thread sync later, n8n will only query
-                known outbound <span className="font-mono">gmailThreadId</span> values created by this app.
+                <strong>AI is strictly isolated from Gmail:</strong> Gemini only analyzes public customer websites and
+                never calls Gmail, Drive, or Calendar APIs. Approved emails are dispatched by a deterministic n8n send
+                worker supporting <strong>Gmail SMTP (App Password — zero OAuth)</strong>,{' '}
+                <strong>Gmail Send-Only OAuth2</strong>, or <strong>Google Workspace MCP / CLI</strong> through the same
+                lease/report API without code changes.
+              </p>
+              <p>
+                <strong>Inbox Privacy:</strong> Direct Gmail Reply Sync remains disabled by default—customers respond
+                via your native <span className="font-mono">/feedback/:token</span> page so your inbox is never read or
+                stored in AI memory.
               </p>
             </div>
           </section>
@@ -644,14 +674,19 @@ export function SettingsView({ store }: SettingsViewProps) {
                 />
               </div>
               <button
-                disabled={!can('manage_models_and_tokens')}
+                disabled={!can('manage_models_and_tokens') || busyAction === 'token'}
                 onClick={async () => {
-                  const secret = await store.issueServiceToken(newTokenScope, newTokenLabel);
-                  if (secret) setRevealedToken(secret);
+                  setBusyAction('token');
+                  try {
+                    const secret = await store.issueServiceToken(newTokenScope, newTokenLabel);
+                    if (secret) setRevealedToken(secret);
+                  } finally {
+                    setBusyAction(null);
+                  }
                 }}
                 className="px-3.5 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 whitespace-nowrap"
               >
-                Generate n8n Service Token
+                {busyAction === 'token' ? 'Generating…' : 'Generate n8n Service Token'}
               </button>
             </div>
 
@@ -828,12 +863,19 @@ export function SettingsView({ store }: SettingsViewProps) {
                 </p>
               </div>
               <button
-                disabled={!can('manage_backups')}
-                onClick={() => void store.createBackupSnapshot('manual')}
+                disabled={!can('manage_backups') || busyAction === 'backup'}
+                onClick={async () => {
+                  setBusyAction('backup');
+                  try {
+                    await store.createBackupSnapshot('manual');
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }}
                 className="px-3.5 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <DatabaseBackup className="w-3.5 h-3.5" />
-                Create Manual Backup Now
+                {busyAction === 'backup' ? 'Creating Backup…' : 'Create Manual Backup Now'}
               </button>
             </div>
 

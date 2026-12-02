@@ -1,0 +1,98 @@
+{
+  "name": "02b - Approved SMTP Send Worker (Gmail App Password or Domain SMTP — Zero OAuth)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "schedule-worker-smtp",
+      "name": "Every 5 Minutes (Paused by Default)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+        }
+      }
+    },
+    {
+      "id": "lease-job-smtp",
+      "name": "Lease 1 Approved Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/send-worker/lease",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workerId\": \"local-n8n-smtp\", \"batchSize\": 1 }",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "split-jobs-smtp",
+      "name": "Split Leased Jobs",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [660, 300],
+      "parameters": {
+        "fieldToSplitOut": "leased"
+      }
+    },
+    {
+      "id": "send-smtp",
+      "name": "Send Email via SMTP (Gmail App Password or Domain)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [900, 300],
+      "continueOnFail": true,
+      "parameters": {
+        "fromEmail": "={{ $json.senderDisplayName ? `${$json.senderDisplayName} <${$json.senderFromEmail}>` : $json.senderFromEmail }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.bodyText }}",
+        "options": {
+          "replyTo": "={{ $json.replyTo || $json.senderFromEmail }}"
+        }
+      }
+    },
+    {
+      "id": "report-outcome-smtp",
+      "name": "Report Delivery Outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1160, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FEEDBACK_HUB_BACKEND_URL }}/api/v1/n8n/send-worker/report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ attemptId: $('Split Leased Jobs').item.json.attemptId, transport: 'gmail_smtp', outcome: $json.messageId ? 'SENT' : ($json.error?.code === 'ETIMEDOUT' ? 'DELIVERY_UNKNOWN' : 'FAILED_SAFE'), providerMessageId: $json.messageId || null, errorMessage: $json.error?.message || null }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes (Paused by Default)": {
+      "main": [[{ "node": "Lease 1 Approved Draft", "type": "main", "index": 0 }]]
+    },
+    "Lease 1 Approved Draft": {
+      "main": [[{ "node": "Split Leased Jobs", "type": "main", "index": 0 }]]
+    },
+    "Split Leased Jobs": {
+      "main": [[{ "node": "Send Email via SMTP (Gmail App Password or Domain)", "type": "main", "index": 0 }]]
+    },
+    "Send Email via SMTP (Gmail App Password or Domain)": {
+      "main": [[{ "node": "Report Delivery Outcome", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   buildSafeCsv,
+  isSubscriptionExpired,
   resolveGreeting,
   runAntiSlopCheck,
 } from '../../../shared/domain';
@@ -14,7 +15,7 @@ import {
   serializeAndVerifyBackupPayload,
   verifyTokenHashMatch,
 } from '../services/outreachEngine';
-import { sha256HexServer } from '../services/supabaseStore';
+import { redactAuditText, sha256HexServer } from '../services/supabaseStore';
 import {
   isBlockedIpAddress,
   validatePublicWebsiteUrlSyntax,
@@ -51,6 +52,63 @@ assert.equal(sheetParsed.sanitizedRows.length, 2);
 assert.deepEqual(sheetParsed.ignoredSensitiveColumns.sort(), ['access_token', 'appInstance', 'refresh_token']);
 assert.equal(Object.keys(sheetParsed.duplicateEmailGroups).length, 1);
 assert.equal(sheetParsed.sanitizedRows[0].installationStatus, 'LIVE');
+
+// 2b. Real Wix export format: UUID Owner/title stripped, JSON $date array in App Removed parsed as REMOVED
+const wixParsed = sanitizeSheetValues([
+  ['ID', 'SiteURL', 'siteOwnerEmail', 'Owner', 'title', 'PWA LIVE', 'App Installed', 'App Removed', 'Created Date', 'appInstance', 'refresh_token', 'access_token'],
+  [
+    '003af4e7-8d9d-47c3-8fc7-6390713e8e8b',
+    'https://www.planet-airpark.gr/',
+    'owner@example.org',
+    'bc303118-17d8-4ec7-8bc9-5840e8e79456',
+    'ddc8a67d-a91b-42d3-aa73-f8524769231c',
+    'FALSE',
+    'FALSE',
+    '[{"$date":"2025-03-06T10:53:18.034Z"}]',
+    '2025-03-06T10:51:55Z',
+    '{"instance":{"instanceId":"x"}}',
+    'REDACTED_RT',
+    'REDACTED_AT',
+  ],
+]);
+assert.equal(wixParsed.sanitizedRows[0].installationStatus, 'REMOVED');
+assert.equal(wixParsed.sanitizedRows[0].removalStatus, 'REMOVED');
+assert.equal(wixParsed.sanitizedRows[0].ownerName, null);
+assert.equal(wixParsed.sanitizedRows[0].websiteTitle, null);
+assert.equal(
+  resolveGreeting(
+    'bc303118-17d8-4ec7-8bc9-5840e8e79456',
+    null,
+    'ddc8a67d-a91b-42d3-aa73-f8524769231c',
+    'https://www.planet-airpark.gr/'
+  ).greeting,
+  'Hi Planet Airpark Team,'
+);
+
+// 2c. Cleaned human-readable Google Sheet headers + serial date conversion + stable ID without ID column
+const cleanedSheetParsed = sanitizeSheetValues([
+  ['Site URL', 'Owner Email', 'Plan Name', 'Billing Cycle', 'Coupon', 'Purchase Date', 'Expires On', 'Auto Renewal', 'PWA Live', 'App Installed', 'App Removed', 'Box Status', 'App Installs', 'App Opens', 'Created Date', 'Updated Date', 'Days Until Expiry'],
+  ['https://okylla.wixsite.com/enfermeiro', 'contato@okylla.com.br', 'starter', 'MONTHLY', '', '45589', '45600', '', 'TRUE', 'TRUE', '', '', '0', '0', '45589', '45590', '-758'],
+]);
+assert.equal(cleanedSheetParsed.sanitizedRows.length, 1);
+assert.equal(cleanedSheetParsed.sanitizedRows[0].websiteUrl, 'https://okylla.wixsite.com/enfermeiro');
+assert.equal(cleanedSheetParsed.sanitizedRows[0].normalizedEmail, 'contato@okylla.com.br');
+assert.equal(cleanedSheetParsed.sanitizedRows[0].subscriptionPlan, 'starter');
+assert.equal(cleanedSheetParsed.sanitizedRows[0].installationStatus, 'LIVE');
+assert.equal(cleanedSheetParsed.sanitizedRows[0].installsCount, 0);
+assert.equal(cleanedSheetParsed.sanitizedRows[0].opensCount, 0);
+assert.equal(cleanedSheetParsed.sanitizedRows[0].createdDateRaw, '2024-10-24');
+assert.equal(cleanedSheetParsed.sanitizedRows[0].expiresOnRaw, '2024-11-04');
+assert.ok(cleanedSheetParsed.sanitizedRows[0].sourceCustomerId.startsWith('site_'));
+assert.equal(isSubscriptionExpired(cleanedSheetParsed.sanitizedRows[0].expiresOnRaw), true);
+assert.equal(isSubscriptionExpired('2099-12-31'), false);
+
+// Negative Days Until Expiry with blank Expires On still derives a past expiry date and is flagged expired
+const negDaysParsed = sanitizeSheetValues([
+  ['Site URL', 'Owner Email', 'PWA Live', 'App Installed', 'Days Until Expiry'],
+  ['https://expired-site.example', 'owner@expired-site.example', 'TRUE', 'TRUE', '-758'],
+]);
+assert.equal(isSubscriptionExpired(negDaysParsed.sanitizedRows[0].expiresOnRaw), true);
 
 // 3. Phase 3 — SSRF URL & Private IP Guards + Free-Tier Gemini Allowlist
 for (const blockedIp of [
@@ -183,5 +241,15 @@ assert.equal(safeRestore.valid, true);
 assert.equal(safeRestore.restoredCampaignsPaused, 1);
 assert.equal(safeRestore.preservedNewerSuppressions, 1);
 assert.equal(safeRestore.sanitizedCampaigns[0].status, 'PAUSED');
+
+// 7. Audit Redaction — Secrets & Opaque Tokens Never Persist in Audit Logs
+const redactedAudit = redactAuditText(
+  'Auth Bearer secret_jwt_token_12345 with sb_secret_super_private and AIzaSyA1234567890123456789012345 plus n8n_abcdef1234567890'
+);
+assert.equal(redactedAudit.includes('secret_jwt_token_12345'), false);
+assert.equal(redactedAudit.includes('sb_secret_super_private'), false);
+assert.equal(redactedAudit.includes('AIzaSyA1234567890123456789012345'), false);
+assert.equal(redactedAudit.includes('n8n_abcdef1234567890'), false);
+assert.ok(redactedAudit.includes('[REDACTED]'));
 
 console.log('ALL_PHASE_2_TO_8_QA_AND_SECURITY_ASSERTIONS_PASSED');

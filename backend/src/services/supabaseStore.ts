@@ -30,6 +30,18 @@ export function requireConfiguredSupabase(config: BackendEnvConfig = loadBackend
   return client;
 }
 
+export function redactAuditText(input: string, maxLen = 600): string {
+  const cleaned = String(input || '')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/sb_secret_[A-Za-z0-9_-]+/g, '[REDACTED_SECRET]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/\b(n8n|fbk|uns)_[A-Za-z0-9_-]{12,}\b/g, '$1_[REDACTED]')
+    .replace(/-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
 export async function recordAuditEvent(
   client: SupabaseClient,
   event: {
@@ -41,15 +53,26 @@ export async function recordAuditEvent(
     details: string;
   }
 ): Promise<void> {
-  await client.from('audit_events').insert({
-    id: `aud_${crypto.randomBytes(8).toString('hex')}`,
-    actor_email: event.actorEmail,
-    actor_role: event.actorRole,
-    action: event.action,
-    entity_type: event.entityType,
-    entity_id: event.entityId,
-    details: event.details,
-  });
+  try {
+    const safeAction = String(event.action || 'EVENT').trim().slice(0, 80);
+    const safeEntityType = String(event.entityType || 'workspace').trim().slice(0, 60);
+    const safeEntityId = String(event.entityId || 'workspace').trim().slice(0, 120);
+    const safeDetails = redactAuditText(event.details, 600);
+    const { error } = await client.from('audit_events').insert({
+      id: `aud_${crypto.randomBytes(8).toString('hex')}`,
+      actor_email: String(event.actorEmail || 'system').trim().slice(0, 160),
+      actor_role: String(event.actorRole || 'SYSTEM').trim().slice(0, 40),
+      action: safeAction,
+      entity_type: safeEntityType,
+      entity_id: safeEntityId,
+      details: safeDetails,
+    });
+    if (error) {
+      console.error(`[audit_events] insert error for ${safeAction}:`, error.message);
+    }
+  } catch (err) {
+    console.error('[audit_events] unexpected error:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 export async function getMemberRoleByEmail(
