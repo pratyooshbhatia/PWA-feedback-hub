@@ -1,0 +1,1264 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PWA Feedback Hub — Documentation, Live UI Snapshots &amp; Troubleshooting</title>
+    <meta
+      name="description"
+      content="Complete HTML documentation, live HTML dashboard snapshots, hosting setup for Vercel, Render, Supabase, and GitHub Pages, and troubleshooting runbook for PWA Feedback Hub."
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <!-- Top Bar Contract: 3 zones (Brand · 5 concise nav links · 1 CTA) -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#overview" class="brand-wordmark">PWA Feedback Hub Docs</a>
+        <nav class="topnav" aria-label="Primary documentation navigation">
+          <a href="#overview">Overview</a>
+          <a href="#snapshots">Snapshots</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#hosting">Hosting</a>
+          <a href="#troubleshooting">Troubleshooting</a>
+        </nav>
+        <a href="#github-pages" class="topbar-cta">Host on GitHub Pages</a>
+      </div>
+    </header>
+
+    <div class="docs-layout">
+      <!-- Left Reading Rail -->
+      <aside class="toc-rail" aria-label="Documentation chapters">
+        <div class="toc-group">
+          <div class="toc-heading">Handbook</div>
+          <ul class="toc-list">
+            <li><a href="#overview" class="active">01. System Overview</a></li>
+            <li><a href="#snapshots">02. Live HTML Dashboard Snapshots</a></li>
+            <li><a href="#architecture">03. Security &amp; Data Mapping</a></li>
+          </ul>
+        </div>
+        <div class="toc-group">
+          <div class="toc-heading">Deployment</div>
+          <ul class="toc-list">
+            <li><a href="#hosting">04. Vercel, Render &amp; Supabase</a></li>
+            <li><a href="#github-pages">05. GitHub Pages Publishing</a></li>
+          </ul>
+        </div>
+        <div class="toc-group">
+          <div class="toc-heading">Operations</div>
+          <ul class="toc-list">
+            <li><a href="#troubleshooting">06. Troubleshooting Runbook</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <main class="docs-main">
+        <!-- =======================================================
+             01. HERO & SYSTEM OVERVIEW
+             ======================================================= -->
+        <section id="overview" class="doc-section">
+          <div class="hero-split">
+            <div class="hero-copy">
+              <div class="meta-line">
+                <span>Convert to App (PWA)</span>
+                <span aria-hidden="true">·</span>
+                <span>Operations Manual</span>
+                <span aria-hidden="true">·</span>
+                <span>₹0 Free-Tier Architecture</span>
+              </div>
+              <h1 class="hero-title">Customer outreach, human review, and native feedback documentation</h1>
+              <p class="hero-lead">
+                PWA Feedback Hub is an internal operations console for Wix App Market merchants using Convert to App (PWA). Every customer email is researched safely, checked by Anti-Slop guardrails, approved by a human, and linked to standalone feedback and opt-out pages that stay online 24/7.
+              </p>
+              <div class="hero-actions">
+                <a href="#snapshots" class="btn-primary">Explore HTML Snapshots</a>
+                <a href="#troubleshooting" class="btn-secondary">Open Troubleshooting Guide</a>
+              </div>
+            </div>
+
+            <figure class="figure-frame">
+              <div class="figure-media">
+                <img
+                  src="./assets/hero-architecture.jpg"
+                  alt="Isometric architectural illustration of PWA Feedback Hub connecting the web console, Express API, Supabase Postgres database, and local Docker n8n worker"
+                  referrerpolicy="no-referrer"
+                />
+              </div>
+              <figcaption class="figure-caption">
+                <span>Four-module ₹0 architecture</span>
+                <span class="mono">Frontend · API · Supabase · Local n8n</span>
+              </figcaption>
+            </figure>
+          </div>
+
+          <div class="proof-strip">
+            <div class="proof-cell">
+              <div class="proof-label">Initial Infrastructure Cost</div>
+              <div class="proof-value">₹0 / mo</div>
+              <div class="proof-note">Vercel/Cloudflare · Render · Supabase · Docker n8n CE</div>
+            </div>
+            <div class="proof-cell">
+              <div class="proof-label">Console Modules</div>
+              <div class="proof-value">11 Views</div>
+              <div class="proof-note">Overview through Activity Log &amp; Backups</div>
+            </div>
+            <div class="proof-cell">
+              <div class="proof-label">Standalone Public Routes</div>
+              <div class="proof-value">2 Pages</div>
+              <div class="proof-note">/feedback/:token and /unsubscribe/:token</div>
+            </div>
+            <div class="proof-cell">
+              <div class="proof-label">Organization Access Tiers</div>
+              <div class="proof-value">4 Roles</div>
+              <div class="proof-note">Owner · Admin · Reviewer · Viewer</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             02. LIVE HTML DASHBOARD SNAPSHOTS (NOT SCREENSHOTS)
+             ======================================================= -->
+        <section id="snapshots" class="doc-section">
+          <div class="section-header">
+            <h2>02. Live HTML Dashboard Snapshots</h2>
+            <p>
+              These snapshots are rendered directly in crisp HTML and CSS using the exact layout, typography, spacing, and tabular numbers of the production console—no blurry raster screenshots. Switch views below or click sidebar links inside the frame.
+            </p>
+          </div>
+
+          <div class="snapshot-toolbar">
+            <div class="segmented" role="tablist" aria-label="Dashboard HTML snapshot views">
+              <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-snap-target="snap-overview">
+                Overview Console
+              </button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-snap-target="snap-review">
+                Review Queue &amp; Mail Editor
+              </button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-snap-target="snap-suppression">
+                Suppression &amp; Opt-Outs
+              </button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-snap-target="snap-settings">
+                Settings · RBAC &amp; Backups
+              </button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-snap-target="snap-public">
+                Public Form &amp; Opt-Out
+              </button>
+            </div>
+            <span id="snapshot-chrome-caption" class="meta-line">
+              Live HTML replica · Reconciled metrics &amp; operational checks
+            </span>
+          </div>
+
+          <div class="snapshot-viewport">
+            <div class="browser-chrome">
+              <span>Live HTML Snapshot</span>
+              <span id="snapshot-chrome-url" class="chrome-url">https://pwa-feedback-hub.vercel.app/workspace/overview</span>
+              <span class="mono">1440px Grid · Tabular Figs</span>
+            </div>
+
+            <!-- SNAPSHOT 1: OVERVIEW CONSOLE -->
+            <div
+              class="snapshot-pane active"
+              data-snap-pane="snap-overview"
+              data-url="https://pwa-feedback-hub.vercel.app/workspace/overview"
+              data-caption="Live HTML replica · Reconciled metrics & operational checks"
+            >
+              <div class="app-banner">
+                <div class="app-banner-left">
+                  <span class="app-banner-live">LIVE SUPABASE WORKSPACE</span>
+                  <span>·</span>
+                  <span>Signed in as pratyooshbhatia@gmail.com</span>
+                  <span>·</span>
+                  <span class="mono">TEST MODE ON · PRODUCTION SENDING LOCKED</span>
+                  <span>·</span>
+                  <span>₹0 Budget</span>
+                </div>
+                <div class="app-banner-actions">
+                  <span>Sync Live DB</span>
+                  <span class="app-banner-btn">Sign Out</span>
+                </div>
+              </div>
+
+              <div class="app-shell">
+                <aside class="app-sidebar">
+                  <div>
+                    <div class="app-sidebar-brand">PWA Feedback Hub</div>
+                    <div class="app-nav">
+                      <div class="app-nav-item active" data-snap-jump="snap-overview"><span>Overview</span></div>
+                      <div class="app-nav-item"><span>Customers</span></div>
+                      <div class="app-nav-item"><span>Research</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-review" style="cursor:pointer;">
+                        <span>Review Queue</span><span class="app-nav-count">5</span>
+                      </div>
+                      <div class="app-nav-item"><span>Campaigns</span></div>
+                      <div class="app-nav-item">
+                        <span>Feedback &amp; Insights</span><span class="app-nav-count">3</span>
+                      </div>
+                      <div class="app-nav-item" data-snap-jump="snap-public" style="cursor:pointer;"><span>Templates &amp; Form</span></div>
+                      <div class="app-nav-item"><span>Sent / Errors</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-suppression" style="cursor:pointer;"><span>Suppression &amp; Opt-outs</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-settings" style="cursor:pointer;"><span>Settings</span></div>
+                      <div class="app-nav-item"><span>Activity Log</span></div>
+                    </div>
+                  </div>
+                  <div class="app-sidebar-foot">
+                    <div class="st-ok">Authenticated Account</div>
+                    <div style="font-weight:600;color:#0f172a;">Pratyoosh Bhatia</div>
+                    <div class="mono" style="color:#64748b;">OWNER · pratyooshbhatia@gmail.com</div>
+                  </div>
+                </aside>
+
+                <div class="app-main">
+                  <div class="app-header">
+                    <div class="app-crumb">
+                      <span class="app-crumb-root">Workspace</span>
+                      <span class="app-crumb-root">/</span>
+                      <span class="app-crumb-cur">Overview</span>
+                    </div>
+                    <div class="app-header-cta">Review Queue (5)</div>
+                  </div>
+
+                  <div class="app-body">
+                    <div class="app-alert">
+                      <div>
+                        <div class="app-alert-title">Operational checks requiring review</div>
+                        <div class="app-alert-sub">
+                          <strong class="st-warn tabular">1</strong> send attempt held in <span class="mono">DELIVERY_UNKNOWN</span> (never auto-retried) · Scheduled local Docker n8n backup missed while workstation was offline
+                        </div>
+                      </div>
+                      <div style="display:flex;gap:6px;">
+                        <span class="app-btn-amber">Reconcile Delivery</span>
+                      </div>
+                    </div>
+
+                    <div class="app-kpi-grid">
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Eligible Customers</div>
+                        <div class="app-kpi-val">9 <span>/ 14</span></div>
+                        <div class="app-kpi-sub">5 excluded, unknown, or suppressed</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Awaiting Human Review</div>
+                        <div class="app-kpi-val">5</div>
+                        <div class="app-kpi-sub"><span class="st-ok">2</span> approved · 1 queued</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Accepted by Gmail</div>
+                        <div class="app-kpi-val">3</div>
+                        <div class="app-kpi-sub">Not confirmed delivery · 1 unknown</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Unique Response Rate</div>
+                        <div class="app-kpi-val">66.7%</div>
+                        <div class="app-kpi-sub">2 / 3 invited (1 form · 1 email)</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Avg Satisfaction (1–5)</div>
+                        <div class="app-kpi-val">4.33</div>
+                        <div class="app-kpi-sub">n=3 rated · 1 unrated excluded</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Opt-Outs &amp; Suppression</div>
+                        <div class="app-kpi-val">2</div>
+                        <div class="app-kpi-sub">Campaign opt-out rate: 0.0%</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Open Feedback Issues</div>
+                        <div class="app-kpi-val">2</div>
+                        <div class="app-kpi-sub">New or needing personal follow-up</div>
+                      </div>
+                      <div class="app-kpi">
+                        <div class="app-kpi-label">Gemini Free-Tier Budget</div>
+                        <div class="app-kpi-val">18%</div>
+                        <div class="app-kpi-sub">gemini-4-hydrogen · ₹0 cap active</div>
+                      </div>
+                    </div>
+
+                    <div class="app-split">
+                      <div class="app-panel">
+                        <div class="app-panel-title">
+                          <span>Outreach Funnel</span>
+                          <span class="mono" style="font-size:10.5px;color:#64748b;">Reconciled to DB rows</span>
+                        </div>
+                        <div class="funnel-row">
+                          <span>Imported</span>
+                          <div class="funnel-track"><div class="funnel-fill" style="width:100%;"></div></div>
+                          <span class="mono tabular" style="text-align:right;">14</span>
+                        </div>
+                        <div class="funnel-row">
+                          <span>Eligible</span>
+                          <div class="funnel-track"><div class="funnel-fill" style="width:64%;"></div></div>
+                          <span class="mono tabular" style="text-align:right;">9</span>
+                        </div>
+                        <div class="funnel-row">
+                          <span>Researched</span>
+                          <div class="funnel-track"><div class="funnel-fill" style="width:57%;"></div></div>
+                          <span class="mono tabular" style="text-align:right;">8</span>
+                        </div>
+                        <div class="funnel-row">
+                          <span>Approved / Sent</span>
+                          <div class="funnel-track"><div class="funnel-fill" style="width:42%;"></div></div>
+                          <span class="mono tabular" style="text-align:right;">6</span>
+                        </div>
+                        <div class="funnel-row">
+                          <span>Accepted by Gmail</span>
+                          <div class="funnel-track"><div class="funnel-fill" style="width:21%;"></div></div>
+                          <span class="mono tabular" style="text-align:right;">3</span>
+                        </div>
+                        <div class="funnel-row">
+                          <span>Unique Responses</span>
+                          <div class="funnel-track"><div class="funnel-fill" style="width:14%;"></div></div>
+                          <span class="mono tabular" style="text-align:right;">2</span>
+                        </div>
+                      </div>
+
+                      <div class="app-panel">
+                        <div class="app-panel-title">
+                          <span>Recent Customer Feedback</span>
+                          <span style="font-size:11px;color:#4f46e5;">View all</span>
+                        </div>
+                        <div class="fb-item">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;color:#0f172a;">
+                            <span>Urban Fitness Studio</span>
+                            <span class="mono st-ok">5 / 5</span>
+                          </div>
+                          <div style="color:#475569;margin-top:2px;">Native form · Splash screen setup was quick; requested Android install prompt preview.</div>
+                        </div>
+                        <div class="fb-item">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;color:#0f172a;">
+                            <span>Crumb &amp; Hearth Bakery</span>
+                            <span class="mono st-warn">3 / 5</span>
+                          </div>
+                          <div style="color:#475569;margin-top:2px;">Direct Gmail reply · Logged manually against thread <span class="mono">th_18e9a4</span> for follow-up.</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SNAPSHOT 2: REVIEW QUEUE & MAIL STUDIO -->
+            <div
+              class="snapshot-pane"
+              data-snap-pane="snap-review"
+              data-url="https://pwa-feedback-hub.vercel.app/workspace/review-queue"
+              data-caption="Live HTML replica · Human review, typography control & Anti-Slop verification"
+            >
+              <div class="app-banner">
+                <div class="app-banner-left">
+                  <span class="app-banner-live">LIVE SUPABASE WORKSPACE</span>
+                  <span>·</span>
+                  <span>Signed in as pratyooshbhatia@gmail.com</span>
+                  <span>·</span>
+                  <span class="mono">SHA-256 APPROVAL HASH ENFORCED</span>
+                </div>
+                <div class="app-banner-actions">
+                  <span>J / K Navigate</span>
+                  <span class="app-banner-btn">Sign Out</span>
+                </div>
+              </div>
+
+              <div class="app-shell">
+                <aside class="app-sidebar">
+                  <div>
+                    <div class="app-sidebar-brand">PWA Feedback Hub</div>
+                    <div class="app-nav">
+                      <div class="app-nav-item" data-snap-jump="snap-overview" style="cursor:pointer;"><span>Overview</span></div>
+                      <div class="app-nav-item"><span>Customers</span></div>
+                      <div class="app-nav-item"><span>Research</span></div>
+                      <div class="app-nav-item active"><span>Review Queue</span><span class="app-nav-count">5</span></div>
+                      <div class="app-nav-item"><span>Campaigns</span></div>
+                      <div class="app-nav-item"><span>Feedback &amp; Insights</span><span class="app-nav-count">3</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-public" style="cursor:pointer;"><span>Templates &amp; Form</span></div>
+                      <div class="app-nav-item"><span>Sent / Errors</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-suppression" style="cursor:pointer;"><span>Suppression &amp; Opt-outs</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-settings" style="cursor:pointer;"><span>Settings</span></div>
+                      <div class="app-nav-item"><span>Activity Log</span></div>
+                    </div>
+                  </div>
+                  <div class="app-sidebar-foot">
+                    <div class="st-ok">Authenticated Account</div>
+                    <div style="font-weight:600;color:#0f172a;">Pratyoosh Bhatia</div>
+                    <div class="mono" style="color:#64748b;">OWNER · pratyooshbhatia@gmail.com</div>
+                  </div>
+                </aside>
+
+                <div class="app-main">
+                  <div class="app-header">
+                    <div class="app-crumb">
+                      <span class="app-crumb-root">Workspace</span>
+                      <span class="app-crumb-root">/</span>
+                      <span class="app-crumb-cur">Review Queue</span>
+                    </div>
+                    <div class="app-header-cta">Approve Draft v2</div>
+                  </div>
+
+                  <div class="app-body">
+                    <div class="review-split">
+                      <div>
+                        <div class="draft-row selected">
+                          <div style="font-weight:600;color:#0f172a;">Urban Fitness Studio</div>
+                          <div class="mono" style="color:#4338ca;font-size:10px;">drf_001 · READY_FOR_REVIEW</div>
+                          <div style="color:#64748b;margin-top:2px;">Greeting: Hi Urban Fitness Team,</div>
+                        </div>
+                        <div class="draft-row">
+                          <div style="font-weight:600;color:#0f172a;">Northstar Ceramics</div>
+                          <div class="mono" style="color:#b45309;font-size:10px;">drf_004 · INVALIDATED (edited)</div>
+                          <div style="color:#64748b;margin-top:2px;">Requires fresh approval hash</div>
+                        </div>
+                        <div class="draft-row">
+                          <div style="font-weight:600;color:#0f172a;">Kora Pilates</div>
+                          <div class="mono" style="color:#64748b;font-size:10px;">drf_005 · READY_FOR_REVIEW</div>
+                          <div style="color:#64748b;margin-top:2px;">Fallback safe intro (HTTP 503)</div>
+                        </div>
+                      </div>
+
+                      <div class="app-panel" style="display:flex;flex-direction:column;gap:10px;">
+                        <div class="guard-pass">
+                          <span>Anti-Slop Guardrail: PASS · 44 words · Zero hype · Zero unsupported claims</span>
+                          <span class="mono">v2 · sha256:8f41c2…</span>
+                        </div>
+                        <div style="font-size:11px;color:#475569;">
+                          <strong>From:</strong> Pratyoosh Bhatia &lt;pratyooshbhatia@gmail.com&gt; · <strong>To:</strong> hello@urbanfitness-demo.example · <strong>Font:</strong> System Sans 14px
+                        </div>
+                        <div style="font-size:12px;font-weight:600;color:#0f172a;">
+                          Subject: Quick question about your Convert to App (PWA) setup on Urban Fitness
+                        </div>
+                        <div class="mail-box">
+                          <p style="margin-bottom:8px;">Hi Urban Fitness Team,</p>
+                          <p style="margin-bottom:8px;">
+                            I noticed you recently connected Convert to App (PWA) to your class schedule and membership site on Wix. I built the app and am personally collecting short merchant feedback so we can fix friction points in the next release.
+                          </p>
+                          <p style="margin-bottom:8px;">
+                            If you have 60 seconds, could you share what worked well or got in your way?
+                            <span style="color:#4f46e5;text-decoration:underline;">Share quick feedback →</span>
+                          </p>
+                          <p style="font-size:10.5px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px;">
+                            Prefer not to receive outreach from PWA Feedback Hub? <span style="text-decoration:underline;">Manage email preferences</span> (opaque token · scanner-safe)
+                          </p>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <span class="mono" style="font-size:10.5px;color:#64748b;">cust_001 ↔ cmp_q4_pilot ↔ inv_001</span>
+                          <div style="display:flex;gap:8px;">
+                            <span class="app-btn-amber" style="background:#ffffff;border-color:#cbd5e1;color:#334155;">Disapprove</span>
+                            <span class="app-header-cta">Approve for Queue</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SNAPSHOT 3: SUPPRESSION & OPT-OUTS -->
+            <div
+              class="snapshot-pane"
+              data-snap-pane="snap-suppression"
+              data-url="https://pwa-feedback-hub.vercel.app/workspace/suppression"
+              data-caption="Live HTML replica · Immediate opt-out registry, scope tracking & audit trail"
+            >
+              <div class="app-banner">
+                <div class="app-banner-left">
+                  <span class="app-banner-live">LIVE SUPABASE WORKSPACE</span>
+                  <span>·</span>
+                  <span>Pre-send suppression revalidation active on every dispatch</span>
+                </div>
+                <div class="app-banner-actions">
+                  <span class="app-banner-btn">Export CSV</span>
+                </div>
+              </div>
+
+              <div class="app-shell">
+                <aside class="app-sidebar">
+                  <div>
+                    <div class="app-sidebar-brand">PWA Feedback Hub</div>
+                    <div class="app-nav">
+                      <div class="app-nav-item" data-snap-jump="snap-overview" style="cursor:pointer;"><span>Overview</span></div>
+                      <div class="app-nav-item"><span>Customers</span></div>
+                      <div class="app-nav-item"><span>Research</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-review" style="cursor:pointer;"><span>Review Queue</span><span class="app-nav-count">5</span></div>
+                      <div class="app-nav-item"><span>Campaigns</span></div>
+                      <div class="app-nav-item"><span>Feedback &amp; Insights</span><span class="app-nav-count">3</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-public" style="cursor:pointer;"><span>Templates &amp; Form</span></div>
+                      <div class="app-nav-item"><span>Sent / Errors</span></div>
+                      <div class="app-nav-item active"><span>Suppression &amp; Opt-outs</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-settings" style="cursor:pointer;"><span>Settings</span></div>
+                      <div class="app-nav-item"><span>Activity Log</span></div>
+                    </div>
+                  </div>
+                  <div class="app-sidebar-foot">
+                    <div class="st-ok">Protected Table</div>
+                    <div style="color:#64748b;">Hard DELETE blocked by SQL trigger</div>
+                  </div>
+                </aside>
+
+                <div class="app-main">
+                  <div class="app-header">
+                    <div class="app-crumb">
+                      <span class="app-crumb-root">Workspace</span>
+                      <span class="app-crumb-root">/</span>
+                      <span class="app-crumb-cur">Suppression &amp; Opt-outs</span>
+                    </div>
+                    <div class="app-header-cta">Manual Suppress</div>
+                  </div>
+
+                  <div class="app-body">
+                    <div class="app-panel">
+                      <div class="app-panel-title">
+                        <span>Active Suppression Registry</span>
+                        <span class="mono" style="font-size:10.5px;color:#64748b;">Preserved across Sheet re-imports &amp; DB restores</span>
+                      </div>
+                      <div class="table-wrap" style="border:none;">
+                        <table class="doc-table">
+                          <thead>
+                            <tr>
+                              <th>Email</th>
+                              <th>Customer</th>
+                              <th>Scope</th>
+                              <th>Source</th>
+                              <th>Confirmed At</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td class="mono">owner@solstice-yoga.example</td>
+                              <td>Solstice Yoga</td>
+                              <td class="mono">ALL_COMMUNICATIONS</td>
+                              <td>Native Unsubscribe Page</td>
+                              <td class="mono tabular">2026-12-01 09:42 UTC</td>
+                              <td class="st-err">Blocked</td>
+                            </tr>
+                            <tr>
+                              <td class="mono">ops@harborbooks.example</td>
+                              <td>Harbor Books</td>
+                              <td class="mono">PRODUCT_NEWSLETTER</td>
+                              <td>Native Unsubscribe Page</td>
+                              <td class="mono tabular">2026-11-29 16:15 UTC</td>
+                              <td class="st-warn">Newsletter Blocked</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                    <div class="app-alert" style="border-color:#e2e8f0;">
+                      <div>
+                        <div class="app-alert-title">Consent-only restoration policy</div>
+                        <div class="app-alert-sub">Automatic resubscription is disabled. Restoring outreach eligibility requires Owner/Admin role plus a documented customer consent note recorded permanently in the audit log.</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SNAPSHOT 4: SETTINGS (TEAM RBAC & BACKUPS) -->
+            <div
+              class="snapshot-pane"
+              data-snap-pane="snap-settings"
+              data-url="https://pwa-feedback-hub.vercel.app/workspace/settings"
+              data-caption="Live HTML replica · Team RBAC (pratyoosh + aleaditya), Supabase keys & Backup recovery"
+            >
+              <div class="app-banner">
+                <div class="app-banner-left">
+                  <span class="app-banner-live">LIVE SUPABASE WORKSPACE</span>
+                  <span>·</span>
+                  <span>Keys Mode: Publishable + Secret · JWKS Ready</span>
+                </div>
+                <div class="app-banner-actions">
+                  <span class="app-banner-btn">Run Manual Backup</span>
+                </div>
+              </div>
+
+              <div class="app-shell">
+                <aside class="app-sidebar">
+                  <div>
+                    <div class="app-sidebar-brand">PWA Feedback Hub</div>
+                    <div class="app-nav">
+                      <div class="app-nav-item" data-snap-jump="snap-overview" style="cursor:pointer;"><span>Overview</span></div>
+                      <div class="app-nav-item"><span>Customers</span></div>
+                      <div class="app-nav-item"><span>Research</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-review" style="cursor:pointer;"><span>Review Queue</span><span class="app-nav-count">5</span></div>
+                      <div class="app-nav-item"><span>Campaigns</span></div>
+                      <div class="app-nav-item"><span>Feedback &amp; Insights</span><span class="app-nav-count">3</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-public" style="cursor:pointer;"><span>Templates &amp; Form</span></div>
+                      <div class="app-nav-item"><span>Sent / Errors</span></div>
+                      <div class="app-nav-item" data-snap-jump="snap-suppression" style="cursor:pointer;"><span>Suppression &amp; Opt-outs</span></div>
+                      <div class="app-nav-item active"><span>Settings</span></div>
+                      <div class="app-nav-item"><span>Activity Log</span></div>
+                    </div>
+                  </div>
+                  <div class="app-sidebar-foot">
+                    <div class="st-ok">Owner Access</div>
+                    <div class="mono" style="color:#64748b;">RBAC · Models · Backups</div>
+                  </div>
+                </aside>
+
+                <div class="app-main">
+                  <div class="app-header">
+                    <div class="app-crumb">
+                      <span class="app-crumb-root">Workspace</span>
+                      <span class="app-crumb-root">/</span>
+                      <span class="app-crumb-cur">Settings · Team RBAC &amp; Backup Recovery</span>
+                    </div>
+                    <div class="app-header-cta">Add Member</div>
+                  </div>
+
+                  <div class="app-body">
+                    <div class="app-panel">
+                      <div class="app-panel-title">
+                        <span>Workspace Organization Members</span>
+                        <span class="mono" style="font-size:10.5px;color:#64748b;">Synced to public.workspace_members</span>
+                      </div>
+                      <div class="table-wrap" style="border:none;">
+                        <table class="doc-table">
+                          <thead>
+                            <tr>
+                              <th>Member</th>
+                              <th>Email</th>
+                              <th>Role</th>
+                              <th>Permissions</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td><strong>Pratyoosh Bhatia</strong></td>
+                              <td class="mono">pratyooshbhatia@gmail.com</td>
+                              <td class="mono">OWNER</td>
+                              <td>Full admin, billing guard, backups, token rotation, RBAC</td>
+                              <td class="st-ok">Active</td>
+                            </tr>
+                            <tr>
+                              <td><strong>Aditya</strong></td>
+                              <td class="mono">aleaditya2008@gmail.com</td>
+                              <td class="mono">ADMIN</td>
+                              <td>Draft approvals, campaigns, suppression, team management</td>
+                              <td class="st-ok">Active</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div class="app-split">
+                      <div class="app-panel">
+                        <div class="app-panel-title"><span>Supabase &amp; Model Config</span></div>
+                        <div style="font-size:11.5px;display:flex;flex-direction:column;gap:6px;color:#334155;">
+                          <div>Key Format: <span class="mono st-ok">sb_publishable_* + sb_secret_*</span></div>
+                          <div>Auth Verification: <span class="mono st-ok">Asymmetric JWKS Active</span></div>
+                          <div>Active Gemini Model: <span class="mono">gemini-4-hydrogen</span> (₹0 cap)</div>
+                          <div>Secret Export Policy: <span class="st-ok">Zero secrets in browser or backups</span></div>
+                        </div>
+                      </div>
+                      <div class="app-panel">
+                        <div class="app-panel-title"><span>Backup &amp; Recovery</span></div>
+                        <div style="font-size:11.5px;display:flex;flex-direction:column;gap:6px;color:#334155;">
+                          <div>Last Manual Backup: <span class="mono tabular">2026-12-02 09:10 UTC</span> · SHA-256 OK</div>
+                          <div>Retention Policy: <span class="mono">30 days</span> (JSON + CSV + Storage)</div>
+                          <div>Restore Guard: <span class="st-ok">Pre-restore safety backup + opt-out lock</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SNAPSHOT 5: ISOLATED PUBLIC CUSTOMER SURFACES -->
+            <div
+              class="snapshot-pane"
+              data-snap-pane="snap-public"
+              data-url="https://pwa-feedback-hub.vercel.app/feedback/fbk_9f3a8c72e1"
+              data-caption="Live HTML replica · Unauthenticated customer surfaces independent of local n8n"
+            >
+              <div class="public-stage">
+                <div class="public-card">
+                  <div>
+                    <div style="font-size:11px;font-weight:600;color:#4f46e5;">Convert to App (PWA)</div>
+                    <h3 style="font-size:16px;margin-top:4px;">How is your mobile app setup going?</h3>
+                    <p style="font-size:12px;margin-top:4px;">
+                      Your response is linked privately to your site so our founder can help solve any issue directly. No login needed.
+                    </p>
+                  </div>
+                  <div>
+                    <div style="font-size:11.5px;font-weight:600;color:#0f172a;margin-bottom:6px;">Overall satisfaction (1–5)</div>
+                    <div class="rating-row">
+                      <div class="rating-box">1</div>
+                      <div class="rating-box">2</div>
+                      <div class="rating-box">3</div>
+                      <div class="rating-box selected">4</div>
+                      <div class="rating-box">5</div>
+                    </div>
+                  </div>
+                  <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px;font-size:11.5px;color:#475569;">
+                    “Setup worked smoothly on our Wix store—would love an easier icon crop preview before publishing.”
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span class="mono" style="font-size:10.5px;color:#64748b;">Token: fbk_9f3a… · Zero PII in URL</span>
+                    <span class="app-header-cta">Submit Feedback</span>
+                  </div>
+                </div>
+
+                <div class="public-card">
+                  <div>
+                    <div style="font-size:11px;font-weight:600;color:#4f46e5;">Email Preferences · Convert to App (PWA)</div>
+                    <h3 style="font-size:16px;margin-top:4px;">Confirm your opt-out preference</h3>
+                    <p style="font-size:12px;margin-top:4px;">
+                      Opening this page does not change anything automatically (protects against email security scanners). Choose your preference and click Confirm.
+                    </p>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:8px;">
+                    <div class="radio-opt">
+                      <strong>Feedback outreach only</strong>
+                      <span style="color:#64748b;">Stop 1-to-1 founder feedback emails</span>
+                    </div>
+                    <div class="radio-opt">
+                      <strong>Product newsletters only</strong>
+                      <span style="color:#64748b;">Stop new feature release announcements</span>
+                    </div>
+                    <div class="radio-opt selected">
+                      <strong>All communications from this platform</strong>
+                      <span style="color:#4338ca;">Immediately suppress all future outreach and queued drafts</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span class="mono" style="font-size:10.5px;color:#64748b;">Token: uns_4c8e… · Works offline from n8n</span>
+                    <span class="app-header-cta" style="background:#0f172a;">Confirm Unsubscribe</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             03. ARCHITECTURE, SECURITY & ID MAPPING
+             ======================================================= -->
+        <section id="architecture" class="doc-section">
+          <div class="section-header">
+            <h2>03. Architecture, Security &amp; Unified ID Mapping</h2>
+            <p>
+              Every record is traced cleanly across the lifecycle without exposing private provider keys to the browser or customer PII in public URLs.
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <figure class="figure-frame">
+              <div class="figure-media">
+                <img
+                  src="./assets/security-shield.jpg"
+                  alt="Architectural rendering of layered glass security plates symbolizing server-side key isolation and JWKS token verification"
+                  referrerpolicy="no-referrer"
+                />
+              </div>
+              <figcaption class="figure-caption">
+                <span>Defense-in-depth key isolation</span>
+                <span class="mono">Publishable (Client) vs Secret (Server)</span>
+              </figcaption>
+            </figure>
+
+            <div class="surface-card" style="justify-content:space-between;">
+              <div>
+                <h3>Security &amp; Compliance Boundaries</h3>
+                <p style="margin-top:8px;">
+                  The browser receives only <code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>, and <code>VITE_API_BASE_URL</code>. All privileged actions run server-side on Render after asymmetric JWKS verification.
+                </p>
+              </div>
+              <div class="table-wrap">
+                <table class="doc-table">
+                  <thead>
+                    <tr>
+                      <th>Layer</th>
+                      <th>Protection Enforced</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Admin Auth</td>
+                      <td>Supabase Auth JWT verified via <code>SUPABASE_JWKS_URL</code> + active org membership check</td>
+                    </tr>
+                    <tr>
+                      <td>Draft Integrity</td>
+                      <td>Editing an approved draft invalidates its SHA-256 hash automatically via SQL trigger</td>
+                    </tr>
+                    <tr>
+                      <td>Website Fetch</td>
+                      <td>Private/loopback/metadata IPs blocked, 8s timeout, 250 KB cap before Gemini call</td>
+                    </tr>
+                    <tr>
+                      <td>Opt-Out Safety</td>
+                      <td>Opaque tokens, explicit POST confirmation, hard DELETE blocked, pre-send recheck</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unified Traceability Table -->
+          <div class="table-wrap">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th>Entity</th>
+                  <th>Identifier</th>
+                  <th>Mapped To</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Customer</td>
+                  <td><code>customer_id</code></td>
+                  <td>Sanitized 14-column Google Sheet row</td>
+                  <td>Non-destructive upsert without overwriting opt-outs or history</td>
+                </tr>
+                <tr>
+                  <td>Campaign</td>
+                  <td><code>campaign_id</code></td>
+                  <td>Sender Profile · Daily Cap · Test/Live Mode</td>
+                  <td>Searchable campaign archive, dry-run validation &amp; rate control</td>
+                </tr>
+                <tr>
+                  <td>Draft Version</td>
+                  <td><code>draft_id</code> + <code>approval_hash</code></td>
+                  <td><code>customer_id</code> + <code>campaign_id</code></td>
+                  <td>Immutable SHA-256 snapshot guaranteeing n8n sends only approved copy</td>
+                </tr>
+                <tr>
+                  <td>Delivery Attempt</td>
+                  <td><code>send_attempt_id</code> + <code>gmail_message_id</code></td>
+                  <td><code>gmail_thread_id</code></td>
+                  <td>Prevents duplicate live sends; isolates timeouts in <code>DELIVERY_UNKNOWN</code></td>
+                </tr>
+                <tr>
+                  <td>Feedback Response</td>
+                  <td><code>response_id</code></td>
+                  <td><code>customer_id</code> + <code>campaign_id</code> + <code>invitation_id</code></td>
+                  <td>Unifies native form submissions and direct Gmail replies in one thread</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Interactive Anti-Slop Tester -->
+          <div class="surface-card">
+            <h3>Interactive Anti-Slop Guardrail Check</h3>
+            <p>
+              Test how the console validates founder outreach intros before allowing human approval. Try adding hype phrases like <em>“game-changer”</em>, <em>“push notification”</em>, or exclamation marks.
+            </p>
+            <div class="sandbox-grid">
+              <div>
+                <textarea id="sandbox-intro" class="sandbox-textarea" aria-label="Test outreach intro text">I noticed you connected Convert to App (PWA) to your Wix storefront recently. I built the app and am personally collecting brief merchant feedback so we can smooth out onboarding friction in our next release. Would you mind sharing what worked well or got in your way?</textarea>
+              </div>
+              <div style="display:flex;flex-direction:column;justify-content:center;gap:10px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+                <div style="font-size:12px;font-weight:600;color:#0f172a;">Live Validation Output</div>
+                <div id="sandbox-result" style="font-size:13px;"></div>
+                <div class="mono" style="font-size:11px;color:#64748b;">Rule parity with shared/domain.ts · Target 30–60 words</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             04. HOSTING & ENVIRONMENT CONFIGURATION
+             ======================================================= -->
+        <section id="hosting" class="doc-section">
+          <div class="section-header">
+            <h2>04. Hosting Setup: Vercel, Render &amp; Supabase</h2>
+            <p>
+              The repository uses a single root <code>package.json</code> with clean <code>frontend/</code>, <code>backend/</code>, and <code>shared/</code> folders. Always select repository root (<code>.</code>) as the Root Directory on both Vercel and Render.
+            </p>
+          </div>
+
+          <figure class="figure-frame">
+            <div class="figure-media" style="max-height:300px;">
+              <img
+                src="./assets/deployment-topology.jpg"
+                alt="Editorial isometric cloud topology illustration showing static frontend hosting, Render backend API, Supabase Postgres database, and local Docker automation cube"
+                referrerpolicy="no-referrer"
+              />
+            </div>
+            <figcaption class="figure-caption">
+              <span>Split deployment topology (zero paid subscriptions)</span>
+              <span class="mono">Vercel / Cloudflare Pages → Render Free → Supabase Free ← Local Docker n8n</span>
+            </figcaption>
+          </figure>
+
+          <div class="grid-2">
+            <div class="surface-card">
+              <h3>Frontend (Vercel or Cloudflare Pages)</h3>
+              <div class="table-wrap">
+                <table class="doc-table">
+                  <tbody>
+                    <tr><th>Root Directory</th><td><code>.</code> (leave empty / repo root)</td></tr>
+                    <tr><th>Framework</th><td><code>Vite</code></td></tr>
+                    <tr><th>Build Command</th><td><code>npm run build</code></td></tr>
+                    <tr><th>Output Directory</th><td><code>dist</code></td></tr>
+                    <tr><th>Env Vars</th><td><code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>, <code>VITE_API_BASE_URL</code></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p style="font-size:12.5px;color:#64748b;">
+                Note: In Vercel’s Environment Variables table, variables marked <strong>Sensitive</strong> display a lock icon and blank value column after saving—they are still saved and injected during builds.
+              </p>
+            </div>
+
+            <div class="surface-card">
+              <h3>Backend (Render Free Web Service)</h3>
+              <div class="table-wrap">
+                <table class="doc-table">
+                  <tbody>
+                    <tr><th>Root Directory</th><td><code>.</code> (repo root)</td></tr>
+                    <tr><th>Runtime</th><td><code>Node</code> (or <code>render.yaml</code> Blueprint)</td></tr>
+                    <tr><th>Build Command</th><td><code>npm install</code></td></tr>
+                    <tr><th>Start Command</th><td><code>npx tsx backend/src/server.ts</code></td></tr>
+                    <tr><th>Health Check</th><td><code>/api/health</code></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p style="font-size:12.5px;color:#64748b;">
+                Keep <code>PRODUCTION_SENDING_ENABLED=false</code> and <code>TEST_MODE_DEFAULT=true</code> until your 1-email admin test passes.
+              </p>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-head">
+              <span>Render Backend Required Environment Variables (no trailing slash on URLs)</span>
+              <button type="button" class="copy-btn" data-copy-code>Copy</button>
+            </div>
+            <pre><code>NODE_ENV=production
+PRODUCTION_SENDING_ENABLED=false
+TEST_MODE_DEFAULT=true
+BLOCK_PAID_MODEL_FALLBACK=true
+CORS_ALLOWED_ORIGINS=https://your-app.vercel.app
+PUBLIC_APP_URL=https://your-app.vercel.app
+VITE_SUPABASE_URL=https://&lt;project-ref&gt;.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SECRET_KEY=sb_secret_...
+SUPABASE_JWKS_URL=https://&lt;project-ref&gt;.supabase.co/auth/v1/.well-known/jwks.json
+SUPABASE_DATABASE_URL=postgresql://...
+GEMINI_API_KEY=AIza...
+ADMIN_ALLOWLIST_EMAILS=pratyooshbhatia@gmail.com,aleaditya2008@gmail.com</code></pre>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             05. GITHUB PAGES PUBLISHING GUIDE
+             ======================================================= -->
+        <section id="github-pages" class="doc-section">
+          <div class="section-header">
+            <h2>05. Publish These Docs on GitHub Pages (₹0, Zero Build Step)</h2>
+            <p>
+              This documentation site lives inside <code>/docs</code> with <code>.nojekyll</code> and relative <code>./assets/</code> paths, so GitHub Pages serves it straight from your <code>main</code> branch with zero build actions needed.
+            </p>
+          </div>
+
+          <div class="grid-3">
+            <div class="surface-card">
+              <h3>1. Push <code>/docs</code> to GitHub</h3>
+              <p>Commit and push the <code>docs/</code> directory (including <code>index.html</code>, <code>styles.css</code>, <code>app.js</code>, <code>.nojekyll</code>, and <code>assets/</code>) to your <code>main</code> branch.</p>
+            </div>
+            <div class="surface-card">
+              <h3>2. Enable GitHub Pages</h3>
+              <p>Open your GitHub repository → <strong>Settings → Pages</strong>. Under <em>Build and deployment</em>, choose <strong>Deploy from a branch</strong>, select <strong>main</strong> and folder <strong>/docs</strong>, then click <strong>Save</strong>.</p>
+            </div>
+            <div class="surface-card">
+              <h3>3. Open Your Live Docs URL</h3>
+              <p>Within 1–2 minutes GitHub publishes your site at <code>https://&lt;username&gt;.github.io/PWA-feedback-hub/</code> with HTTPS enabled automatically.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             06. SEARCHABLE TROUBLESHOOTING RUNBOOK
+             ======================================================= -->
+        <section id="troubleshooting" class="doc-section">
+          <div class="section-header">
+            <h2>06. Troubleshooting Guide &amp; Incident Runbook</h2>
+            <p>
+              Search by error message or filter by subsystem. Every entry maps directly to real deployment, authentication, and outreach safety scenarios in PWA Feedback Hub.
+            </p>
+          </div>
+
+          <div class="trouble-controls">
+            <div class="segmented" role="group" aria-label="Filter troubleshooting entries by category">
+              <button type="button" class="seg-btn active" data-trouble-cat="all">All</button>
+              <button type="button" class="seg-btn" data-trouble-cat="render">Render &amp; Deploy</button>
+              <button type="button" class="seg-btn" data-trouble-cat="vercel">Vercel &amp; CORS</button>
+              <button type="button" class="seg-btn" data-trouble-cat="supabase">Supabase &amp; Auth</button>
+              <button type="button" class="seg-btn" data-trouble-cat="outreach">Sending &amp; n8n</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;">
+              <input
+                id="trouble-search"
+                type="search"
+                class="search-input"
+                placeholder="Search error (e.g. ERESOLVE, 403, CORS, DELIVERY_UNKNOWN)…"
+                aria-label="Search troubleshooting runbook"
+              />
+            </div>
+          </div>
+
+          <div id="trouble-count" class="meta-line"></div>
+
+          <div class="trouble-list">
+            <!-- Entry 1 -->
+            <article class="trouble-item open" data-category="render">
+              <button type="button" class="trouble-trigger" aria-expanded="true">
+                <div>
+                  <div class="trouble-title">Render build fails with npm error ERESOLVE (esbuild vs Vite 8) or missing tsx</div>
+                  <div class="trouble-meta">Render &amp; Deploy · Build Failure · Resolved in package.json</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    An unused <code>esbuild@^0.25.0</code> pin conflicted with <code>vite@8.4.1</code> (<code>peerOptional esbuild@^0.27 || ^0.28</code>), and keeping <code>tsx</code> in <code>devDependencies</code> causes <code>npm install</code> to skip it when <code>NODE_ENV=production</code> is set.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Ensure <code>esbuild</code> is not pinned in <code>package.json</code> and <code>"tsx": "^4.21.0"</code> lives under <code>"dependencies"</code>. Clear Render build cache and deploy again with standard <code>npm install</code>.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 2 -->
+            <article class="trouble-item" data-category="render">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">First request to Render backend takes 30–50 seconds or times out</div>
+                  <div class="trouble-meta">Render &amp; Deploy · Cold Start Behavior</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    Render Free Web Services spin down after 15 minutes of inactivity. The first incoming HTTP request wakes the container from sleep.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Open <code>https://pwa-feedback-hub.onrender.com/api/health</code> first to verify <code>"ok": true</code>, then click <strong>Sync Live DB</strong> in the dashboard. Do not retry non-idempotent send actions while waking.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 3 -->
+            <article class="trouble-item" data-category="vercel">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">Browser console shows CORS error or Failed to fetch when calling Render API</div>
+                  <div class="trouble-meta">Vercel &amp; CORS · Cross-Origin Allowlist</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    The backend enforces a strict CORS allowlist (never wildcard <code>*</code>). A trailing slash (<code>https://app.vercel.app/</code>) or missing Vercel preview domain will be rejected.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Set <code>CORS_ALLOWED_ORIGINS</code> on Render to the exact origin without trailing slash (comma-separated if multiple) and set <code>VITE_API_BASE_URL=https://pwa-feedback-hub.onrender.com</code> on Vercel, then redeploy both.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 4 -->
+            <article class="trouble-item" data-category="vercel">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">Vercel environment variables show a blank middle column or app stays in Demo Mode</div>
+                  <div class="trouble-meta">Vercel &amp; CORS · Vite Build-Time Variables</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    Sensitive Vercel env vars intentionally hide their value column behind a lock icon (they are NOT empty). However, Vite bakes <code>VITE_*</code> vars at build time—so adding them after a deploy requires a redeploy, and Supabase’s auto-added <code>NEXT_PUBLIC_*</code> vars are ignored by Vite.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Confirm <code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>, and <code>VITE_API_BASE_URL</code> are saved for Production and trigger one fresh Vercel redeploy.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 5 -->
+            <article class="trouble-item" data-category="supabase">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">Sign-in succeeds, then dashboard returns HTTP 403 Account is not authorized</div>
+                  <div class="trouble-meta">Supabase &amp; Auth · Organization RBAC Gate</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    Even valid Supabase Auth users are blocked unless their lowercase email exists in Render’s <code>ADMIN_ALLOWLIST_EMAILS</code> or as an active row in <code>public.workspace_members</code>.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Add the user in <strong>Settings → Team &amp; RBAC</strong> (as Owner/Admin), or verify <code>ADMIN_ALLOWLIST_EMAILS=pratyooshbhatia@gmail.com,aleaditya2008@gmail.com</code> on Render and confirm migration <code>0001_initial_schema.sql</code> ran cleanly.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 6 -->
+            <article class="trouble-item" data-category="supabase">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">HTTP 401 Invalid or expired authentication token on /api/v1/*</div>
+                  <div class="trouble-meta">Supabase &amp; Auth · Asymmetric JWKS &amp; Key Formats</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    <code>SUPABASE_JWKS_URL</code> points to the wrong project ref, or <code>sb_publishable_*</code> and <code>sb_secret_*</code> were swapped on Render.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Inspect <code>/api/health</code> → verify <code>supabaseConfigErrors: []</code>, <code>supabaseJwksReady: true</code>, and <code>supabaseKeyMode: "publishable_secret"</code>. Sign out and sign back in to refresh the session token.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 7 -->
+            <article class="trouble-item" data-category="supabase">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">SQL Editor shows “Success. No rows returned” or Magic Link redirects to localhost</div>
+                  <div class="trouble-meta">Supabase &amp; Auth · Initial Setup &amp; Redirect URLs</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Expected Behavior vs Config Fix</strong>
+                    <code>Success. No rows returned</code> is completely normal for <code>0001_initial_schema.sql</code> because DDL and <code>ON CONFLICT DO NOTHING</code> statements return no result set.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix for Magic Link / Confirm Email Redirect</strong>
+                    In <strong>Supabase → Authentication → URL Configuration</strong>, set <strong>Site URL</strong> to your Vercel URL and add the same URL under <strong>Redirect URLs</strong>.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 8 -->
+            <article class="trouble-item" data-category="outreach">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">Send attempt is stuck in DELIVERY_UNKNOWN and will not retry automatically</div>
+                  <div class="trouble-meta">Sending &amp; n8n · Anti-Duplicate Safety Hold</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    A network timeout occurred after n8n handed the email to Gmail but before the confirmation response reached the backend. Auto-retrying could send a duplicate 1-to-1 email.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Check your Gmail <strong>Sent</strong> folder first. In <strong>Sent / Errors</strong>, either link the real Gmail Message ID to mark it Accepted, or confirm it was never sent before releasing a fresh attempt.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 9 -->
+            <article class="trouble-item" data-category="outreach">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">Approved draft flipped to INVALIDATED right after editing</div>
+                  <div class="trouble-meta">Sending &amp; n8n · SHA-256 Approval Lock</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    By design, a PostgreSQL trigger invalidates an approval whenever subject, greeting, intro, or rendered body changes so unreviewed edits can never slip into the send queue.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Open the draft in <strong>Review Queue</strong>, confirm the Anti-Slop check passes, and click <strong>Approve</strong> to generate a new SHA-256 approval hash.
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Entry 10 -->
+            <article class="trouble-item" data-category="outreach">
+              <button type="button" class="trouble-trigger" aria-expanded="false">
+                <div>
+                  <div class="trouble-title">Overview warns that a scheduled local Docker n8n backup was missed</div>
+                  <div class="trouble-meta">Sending &amp; n8n · Offline Workstation Recovery</div>
+                </div>
+                <span class="trouble-chevron">+</span>
+              </button>
+              <div class="trouble-body">
+                <div class="trouble-grid">
+                  <div class="trouble-box">
+                    <strong>Root Cause</strong>
+                    Scheduled automated backups run via local Docker n8n CE. If your computer was asleep or Docker was stopped during the cron window, the dashboard flags the missed backup.
+                  </div>
+                  <div class="trouble-box">
+                    <strong>Fix</strong>
+                    Open <strong>Settings → Backup &amp; Recovery</strong> and trigger a <strong>Manual On-Demand Backup</strong> (JSON/CSV + checksum), or start Docker with <code>docker compose -f workflows/docker-compose.yml up -d</code>. Public feedback and unsubscribe pages remain unaffected while n8n is offline.
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div id="trouble-empty" class="empty-state" hidden>
+            No runbook entries match that filter. Clear the search box or switch back to <strong>All</strong>.
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="docs-footer">
+      <div class="docs-footer-inner">
+        <span>PWA Feedback Hub Documentation · Convert to App (PWA) for Wix</span>
+        <span>Built for static GitHub Pages hosting (/docs) · ₹0 Infrastructure Budget</span>
+      </div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
