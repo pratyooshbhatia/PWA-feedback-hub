@@ -34,9 +34,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Structured request logging (redacts opaque public tokens; never logs Authorization headers or bodies)
+// Structured API request logging (redacts opaque public tokens; never logs Authorization headers or bodies)
 app.use((req: Request, res: Response, next: NextFunction) => {
-  if (req.method === 'OPTIONS' || req.path === '/api/health') {
+  if (req.method === 'OPTIONS' || req.path === '/api/health' || !req.path.startsWith('/api/')) {
     next();
     return;
   }
