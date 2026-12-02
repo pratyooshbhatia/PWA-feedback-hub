@@ -45,16 +45,22 @@ export function AdminAuthGate() {
           setErrorMsg('Choose a password with at least 8 characters.');
           return;
         }
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
           options: { emailRedirectTo: window.location.origin },
         });
         if (error) {
           setErrorMsg(error.message);
+        } else if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setErrorMsg(
+            `An account for ${cleanEmail} already exists in Supabase Auth (for example from a prior Magic Link sign-in), so First Setup did not change its password. Set or reset the password in Supabase → Authentication → Users, or use Sign In with your existing password.`
+          );
+        } else if (data.session) {
+          setInfoMsg(`Account created and signed in as ${cleanEmail}.`);
         } else {
           setInfoMsg(
-            `Account created for ${cleanEmail}. Confirm your email if prompted, then sign in to access your organization workspace.`
+            `Account created for ${cleanEmail}. Confirm the verification email in your inbox first, then return to Sign In.`
           );
         }
       } else {
@@ -63,7 +69,11 @@ export function AdminAuthGate() {
           password,
         });
         if (error) {
-          setErrorMsg(error.message);
+          setErrorMsg(
+            error.message === 'Invalid login credentials'
+              ? 'Invalid login credentials. If this account was first created with a Magic Link (no password) or is awaiting email confirmation, verify/update it in Supabase → Authentication → Users.'
+              : error.message
+          );
         }
       }
     } finally {
