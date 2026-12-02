@@ -272,5 +272,13 @@ create policy "backups_owner_only" on public.backup_snapshots
 -- Drop legacy exposed public helper now that all policies use app_private.current_workspace_role()
 drop function if exists public.current_workspace_role();
 
+-- Ensure Supabase backend service_role (SUPABASE_SECRET_KEY) and RLS-gated authenticated roles
+-- have table privileges on public tables, while anon stays completely locked out.
+grant usage on schema public to service_role, authenticated;
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+grant select, insert, update on all tables in schema public to authenticated;
+revoke all on all tables in schema public from anon;
+
 -- Reload PostgREST schema cache immediately
 notify pgrst, 'reload schema';

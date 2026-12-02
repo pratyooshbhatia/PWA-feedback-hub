@@ -29,7 +29,7 @@
           <a href="#hosting">Hosting</a>
           <a href="#troubleshooting">Troubleshooting</a>
         </nav>
-        <a href="#github-pages" class="topbar-cta">Host on GitHub Pages</a>
+        <a href="#github-pages" class="topbar-cta">Deploy Docs Separately</a>
       </div>
     </header>
 
@@ -48,7 +48,7 @@
           <div class="toc-heading">Deployment</div>
           <ul class="toc-list">
             <li><a href="#hosting">04. Vercel, Render &amp; Supabase</a></li>
-            <li><a href="#github-pages">05. GitHub Pages Publishing</a></li>
+            <li><a href="#github-pages">05. Standalone Docs Hosting</a></li>
           </ul>
         </div>
         <div class="toc-group">
@@ -955,28 +955,28 @@ ADMIN_ALLOWLIST_EMAILS=pratyooshbhatia@gmail.com,aleaditya2008@gmail.com</code><
         </section>
 
         <!-- =======================================================
-             05. GITHUB PAGES PUBLISHING GUIDE
+             05. STANDALONE DOCS DEPLOYMENT (NO GITHUB PAGES COLLISION)
              ======================================================= -->
         <section id="github-pages" class="doc-section">
           <div class="section-header">
-            <h2>05. Publish These Docs on GitHub Pages (₹0, Zero Build Step)</h2>
+            <h2>05. Deploy Docs as a Separate Project (Zero Domain Collision)</h2>
             <p>
-              This documentation site lives inside <code>/docs</code> with <code>.nojekyll</code> and relative <code>./assets/</code> paths, so GitHub Pages serves it straight from your <code>main</code> branch with zero build actions needed.
+              This documentation site lives inside <code>/docs</code> with its own <code>docs/vercel.json</code> and relative <code>./assets/</code> paths. Deploying it as a separate Vercel or Cloudflare Pages project prevents GitHub Pages from mounting it under an existing personal domain (such as <code>pratyoosh.site/PWA-feedback-hub</code>).
             </p>
           </div>
 
           <div class="grid-3">
             <div class="surface-card">
-              <h3>1. Push <code>/docs</code> to GitHub</h3>
-              <p>Commit and push the <code>docs/</code> directory (including <code>index.html</code>, <code>styles.css</code>, <code>app.js</code>, <code>.nojekyll</code>, and <code>assets/</code>) to your <code>main</code> branch.</p>
+              <h3>1. Disable GitHub Pages on This Repo</h3>
+              <p>In GitHub → <strong>Settings → Pages</strong>, set <strong>Source</strong> to <strong>None</strong> so GitHub stops attempting to serve this repo under your personal Pages domain.</p>
             </div>
             <div class="surface-card">
-              <h3>2. Enable GitHub Pages</h3>
-              <p>Open your GitHub repository → <strong>Settings → Pages</strong>. Under <em>Build and deployment</em>, choose <strong>Deploy from a branch</strong>, select <strong>main</strong> and folder <strong>/docs</strong>, then click <strong>Save</strong>.</p>
+              <h3>2. Create a Separate Vercel Project</h3>
+              <p>In Vercel → <strong>Add New → Project</strong>, import the same repo, set <strong>Root Directory</strong> to <code>docs</code>, <strong>Framework Preset</strong> to <code>Other</code>, and leave Build Command empty.</p>
             </div>
             <div class="surface-card">
-              <h3>3. Open Your Live Docs URL</h3>
-              <p>Within 1–2 minutes GitHub publishes your site at <code>https://&lt;username&gt;.github.io/PWA-feedback-hub/</code> with HTTPS enabled automatically.</p>
+              <h3>3. Open Your Isolated Docs URL</h3>
+              <p>Vercel deploys your docs to its own independent URL (e.g., <code>https://pwa-feedback-hub-docs.vercel.app</code>) with automatic updates whenever <code>/docs</code> changes.</p>
             </div>
           </div>
         </section>

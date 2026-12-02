@@ -135,7 +135,7 @@ export function FeedbackView({ store }: FeedbackViewProps) {
       ];
     });
     triggerFileDownload(
-      'pwa-feedback-hub-responses-demo.csv',
+      'pwa-feedback-hub-responses.csv',
       buildSafeCsv(headers, rows),
       'text/csv;charset=utf-8'
     );
@@ -214,7 +214,7 @@ export function FeedbackView({ store }: FeedbackViewProps) {
         <div className="xl:col-span-5 bg-white border border-slate-200 rounded-lg overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-600">
             <span className="font-semibold text-slate-900">Response Inbox ({filtered.length})</span>
-            <span>v2 Gmail Thread Sync: {state.settings.v2GmailReplySyncEnabled ? 'Preview ON' : 'Disabled (v1 Manual)'}</span>
+            <span>v2 Gmail Thread Sync: {state.settings.v2GmailReplySyncEnabled ? 'Enabled' : 'Disabled (v1 Manual)'}</span>
           </div>
           <div className="divide-y divide-slate-200 max-h-[600px] overflow-y-auto">
             {filtered.length === 0 ? (

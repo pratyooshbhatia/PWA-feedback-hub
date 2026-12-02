@@ -271,41 +271,15 @@ export function AppShell() {
             </nav>
           </div>
 
-          {/* Authenticated Live Account OR Demo RBAC Persona Footer */}
+          {/* Authenticated Live Account Footer */}
           <div className="p-3.5 border-t border-slate-200 space-y-1.5 text-xs">
-            {isLiveAuthenticated ? (
-              <>
-                <p className="text-[11px] font-medium text-emerald-700">Authenticated Account</p>
-                <p className="font-semibold text-slate-900 truncate">
-                  {store.activeMember?.name ?? authEmail}
-                </p>
-                <p className="font-mono text-[11px] text-slate-500 truncate">
-                  {store.activeMember?.role ?? 'OWNER'} · {authEmail}
-                </p>
-              </>
-            ) : (
-              <>
-                <label className="block text-[11px] font-medium text-slate-500">
-                  Active Demo Role (RBAC)
-                </label>
-                <select
-                  value={store.state.activeMemberId}
-                  onChange={(e) => store.switchActiveMember(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-900"
-                >
-                  {store.state.members
-                    .filter((m) => m.active)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.role})
-                      </option>
-                    ))}
-                </select>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {store.state.settings.customerFacingBrand}
-                </p>
-              </>
-            )}
+            <p className="text-[11px] font-medium text-emerald-700">Authenticated Account</p>
+            <p className="font-semibold text-slate-900 truncate">
+              {store.activeMember?.name ?? authEmail}
+            </p>
+            <p className="font-mono text-[11px] text-slate-500 truncate">
+              {store.activeMember?.role ?? 'OWNER'} · {authEmail}
+            </p>
           </div>
         </aside>
 
@@ -410,9 +384,7 @@ export function AppShell() {
               <TemplatesFormView store={store} onOpenPublicPreview={openPublicPreview} />
             )}
             {activeNav === 'sent' && <SentErrorsView store={store} />}
-            {activeNav === 'suppression' && (
-              <SuppressionView store={store} onOpenPublicPreview={openPublicPreview} />
-            )}
+            {activeNav === 'suppression' && <SuppressionView store={store} />}
             {activeNav === 'settings' && <SettingsView store={store} />}
             {activeNav === 'activity' && <ActivityLogView store={store} />}
           </main>

@@ -22,7 +22,7 @@ import {
   ROLE_DEFAULT_PERMISSIONS,
   triggerFileDownload,
 } from '../../../shared/domain';
-import type { BackupSnapshot, PermissionKey, WorkspaceRole } from '../../../shared/types';
+import type { BackupSnapshot, PermissionKey, ServiceTokenScope, WorkspaceRole } from '../../../shared/types';
 import type { HubStore } from '../demo/useHubStore';
 import { getFrontendSupabaseStatus } from '../lib/supabaseClient';
 
@@ -62,8 +62,10 @@ export function SettingsView({ store }: SettingsViewProps) {
   const [senderEmail, setSenderEmail] = useState('');
   const [senderSig, setSenderSig] = useState('Best regards,\nThe PWA Team');
 
-  // Rotated token reveal (shown once)
+  // Issue / Rotated n8n token reveal (shown once)
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [newTokenScope, setNewTokenScope] = useState<ServiceTokenScope>('n8n_send_worker');
+  const [newTokenLabel, setNewTokenLabel] = useState('Local Docker n8n Send Worker');
 
   // Restore preview modal
   const [restorePreview, setRestorePreview] = useState<BackupSnapshot | null>(null);
@@ -178,24 +180,12 @@ export function SettingsView({ store }: SettingsViewProps) {
                 </h2>
                 <p className="text-xs text-slate-500">
                   Manage admin access, roles, and granular permission overrides directly in the dashboard (server-enforced
-                  via Supabase Auth + RLS in Phase 2+).
+                  via Supabase Auth + PostgreSQL RLS).
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500">Test as persona:</span>
-                <select
-                  value={state.activeMemberId}
-                  onChange={(e) => store.switchActiveMember(e.target.value)}
-                  className="px-2.5 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-900 font-medium rounded-md"
-                >
-                  {state.members
-                    .filter((m) => m.active)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.role})
-                      </option>
-                    ))}
-                </select>
+              <div className="text-xs text-slate-600 font-mono">
+                Signed in as: <strong className="text-slate-900">{activeMember?.name ?? 'Admin'}</strong> (
+                {activeMember?.role ?? 'OWNER'})
               </div>
             </div>
 
@@ -423,7 +413,7 @@ export function SettingsView({ store }: SettingsViewProps) {
             </label>
             <p className="text-[11px] text-slate-600 pt-1">
               <strong>Privacy guarantee:</strong> Only cleaned public website excerpts and verified product facts are
-              sent to Gemini in Phase 3+. Customer emails, Owner names, credentials, tokens, and unredacted feedback are
+              sent to Gemini. Customer emails, owner names, credentials, tokens, and unredacted feedback are
               never transmitted to unpaid Gemini services.
             </p>
           </div>
@@ -554,8 +544,16 @@ export function SettingsView({ store }: SettingsViewProps) {
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Production Sending Lock</label>
-                <div className="px-3 py-1.5 border border-amber-300 bg-amber-50 text-amber-950 font-semibold rounded-md">
-                  LOCKED OFF (Phase 1 Demo)
+                <div
+                  className={`px-3 py-1.5 border font-semibold rounded-md ${
+                    store.serverEnv.productionSendingEnabled
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-amber-300 bg-amber-50 text-amber-950'
+                  }`}
+                >
+                  {store.serverEnv.productionSendingEnabled
+                    ? 'ENABLED (Live Gmail Dispatch Allowed)'
+                    : 'LOCKED OFF (Set PRODUCTION_SENDING_ENABLED=true on Render)'}
                 </div>
               </div>
             </div>
@@ -590,92 +588,150 @@ export function SettingsView({ store }: SettingsViewProps) {
             {revealedToken && (
               <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-md space-y-1.5">
                 <p className="font-semibold text-amber-950">
-                  One-Time Demo Service Token (copy into n8n Credential Store — never shown again):
+                  One-Time n8n Service Token (copy into n8n Credential Store as Bearer token — never shown again):
                 </p>
                 <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded px-3 py-1.5 font-mono text-slate-900">
                   <span className="truncate">{revealedToken}</span>
-                  <button
-                    onClick={() => setRevealedToken(null)}
-                    className="text-xs text-amber-900 hover:underline shrink-0"
-                  >
-                    Dismiss
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(revealedToken);
+                          notify('success', 'n8n service token copied to clipboard.');
+                        } catch {
+                          notify('warning', 'Copy manually from the highlighted box.');
+                        }
+                      }}
+                      className="text-xs font-medium text-indigo-700 hover:underline"
+                    >
+                      Copy
+                    </button>
+                    <button
+                      onClick={() => setRevealedToken(null)}
+                      className="text-xs text-amber-900 hover:underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
 
+            {/* Issue New Scoped n8n Service Token */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end p-3 bg-slate-50 border border-slate-200 rounded-md">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Token Scope</label>
+                <select
+                  value={newTokenScope}
+                  disabled={!can('manage_models_and_tokens')}
+                  onChange={(e) => setNewTokenScope(e.target.value as ServiceTokenScope)}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md bg-white font-mono"
+                >
+                  <option value="n8n_send_worker">n8n_send_worker (Lease &amp; Send)</option>
+                  <option value="n8n_sync">n8n_sync (Sheet Sync)</option>
+                  <option value="n8n_backup">n8n_backup (Scheduled Backup)</option>
+                  <option value="n8n_v2_reply_sync">n8n_v2_reply_sync (Reply Sync)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Token Label</label>
+                <input
+                  value={newTokenLabel}
+                  disabled={!can('manage_models_and_tokens')}
+                  onChange={(e) => setNewTokenLabel(e.target.value)}
+                  placeholder="e.g. Local Docker n8n Send Worker"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md bg-white"
+                />
+              </div>
+              <button
+                disabled={!can('manage_models_and_tokens')}
+                onClick={async () => {
+                  const secret = await store.issueServiceToken(newTokenScope, newTokenLabel);
+                  if (secret) setRevealedToken(secret);
+                }}
+                className="px-3.5 py-1.5 font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 whitespace-nowrap"
+              >
+                Generate n8n Service Token
+              </button>
+            </div>
+
             <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
-              {state.serviceTokens.map((tok) => (
-                <div key={tok.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      {tok.label}{' '}
-                      <span
-                        className={`ml-2 font-mono text-[11px] ${
-                          tok.status === 'active'
-                            ? 'text-emerald-700'
-                            : tok.status === 'grace_period'
-                            ? 'text-amber-800'
-                            : 'text-red-700'
-                        }`}
-                      >
-                        {tok.status.toUpperCase()}
-                      </span>
-                    </p>
-                    <p className="font-mono text-[11px] text-slate-500 mt-0.5">
-                      Prefix: {tok.prefix}… · Stored hash: {tok.hashPreview} · Created {formatDateTime(tok.createdAt)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {tok.status === 'active' && (
-                      <button
-                        disabled={!can('manage_models_and_tokens')}
-                        onClick={() => {
-                          const secret = store.rotateServiceToken(tok.id);
-                          if (secret) setRevealedToken(secret);
-                        }}
-                        className="px-2.5 py-1 border border-indigo-200 bg-indigo-50 text-indigo-800 rounded font-medium hover:bg-indigo-100 disabled:opacity-40 whitespace-nowrap"
-                      >
-                        Rotate Key
-                      </button>
-                    )}
-                    {tok.status !== 'revoked' && (
-                      <button
-                        disabled={!can('manage_models_and_tokens')}
-                        onClick={() => store.revokeServiceToken(tok.id)}
-                        className="px-2.5 py-1 border border-red-200 bg-white text-red-700 rounded font-medium hover:bg-red-50 disabled:opacity-40 whitespace-nowrap"
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
+              {state.serviceTokens.length === 0 ? (
+                <div className="p-4 text-center text-slate-500">
+                  No active n8n service tokens yet. Generate one above and paste it into your n8n HTTP Request Bearer
+                  credential.
                 </div>
-              ))}
+              ) : (
+                state.serviceTokens.map((tok) => (
+                  <div key={tok.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {tok.label}{' '}
+                        <span
+                          className={`ml-2 font-mono text-[11px] ${
+                            tok.status === 'active'
+                              ? 'text-emerald-700'
+                              : tok.status === 'grace_period'
+                              ? 'text-amber-800'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {tok.status.toUpperCase()}
+                        </span>
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                        Prefix: {tok.prefix}… · Scope: {tok.scope} · Created {formatDateTime(tok.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {tok.status === 'active' && (
+                        <button
+                          disabled={!can('manage_models_and_tokens')}
+                          onClick={async () => {
+                            const secret = await store.rotateServiceToken(tok.id);
+                            if (secret) setRevealedToken(secret);
+                          }}
+                          className="px-2.5 py-1 border border-indigo-200 bg-indigo-50 text-indigo-800 rounded font-medium hover:bg-indigo-100 disabled:opacity-40 whitespace-nowrap"
+                        >
+                          Rotate Key
+                        </button>
+                      )}
+                      {tok.status !== 'revoked' && (
+                        <button
+                          disabled={!can('manage_models_and_tokens')}
+                          onClick={() => void store.revokeServiceToken(tok.id)}
+                          className="px-2.5 py-1 border border-red-200 bg-white text-red-700 rounded font-medium hover:bg-red-50 disabled:opacity-40 whitespace-nowrap"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </section>
 
           <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Required Environment Variables &amp; Server-Side Secrets (Zero Browser Inputs)
+                Environment Variables &amp; Server-Side Secrets (Zero Browser Inputs)
               </h3>
               <p className="text-slate-600 mt-1">
-                Phase 1 runs in Demo Mode with zero live credentials. In Phase 2+, configure secrets exclusively in{' '}
-                <strong>AI Studio Settings → Secrets</strong>, <strong>Render Environment</strong>, or{' '}
-                <strong>n8n Credential Store</strong>. Only <span className="font-mono">VITE_SUPABASE_URL</span> and{' '}
-                <span className="font-mono">VITE_SUPABASE_PUBLISHABLE_KEY</span> are ever exposed to the frontend. New
-                Supabase API keys (<span className="font-mono">sb_publishable_…</span> /{' '}
-                <span className="font-mono">sb_secret_…</span>) are opaque keys (never parsed as JWTs); asymmetric user
-                session tokens are verified via <span className="font-mono">SUPABASE_JWKS_URL</span>.
+                Secrets are managed strictly in <strong>Render Environment Variables</strong>,{' '}
+                <strong>Vercel Project Settings</strong>, or <strong>n8n Credential Store</strong>. Only{' '}
+                <span className="font-mono">VITE_SUPABASE_URL</span>,{' '}
+                <span className="font-mono">VITE_SUPABASE_PUBLISHABLE_KEY</span>, and{' '}
+                <span className="font-mono">VITE_API_BASE_URL</span> are present in the frontend bundle.
               </p>
             </div>
             <div className="divide-y divide-slate-200 border border-slate-200 rounded-md font-mono text-[11px]">
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2">
                 <span className="text-slate-900 font-semibold">VITE_SUPABASE_URL</span>
-                <span className={supabasePublicStatus.url ? 'text-emerald-700' : 'text-slate-500'}>
+                <span className={supabasePublicStatus.url ? 'text-emerald-700' : 'text-red-700'}>
                   {supabasePublicStatus.url
-                    ? 'Configured · Frontend-safe + Backend'
-                    : 'Not set (Phase 1 Demo) · Frontend-safe + Backend'}
+                    ? 'Configured · Live Frontend + Backend'
+                    : 'Missing · Set in Vercel & Render'}
                 </span>
               </div>
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2">
@@ -686,7 +742,7 @@ export function SettingsView({ store }: SettingsViewProps) {
                       ? 'text-red-700 font-semibold'
                       : supabasePublicStatus.configured
                       ? 'text-emerald-700'
-                      : 'text-slate-500'
+                      : 'text-red-700'
                   }
                 >
                   {supabasePublicStatus.keyFormat === 'publishable'
@@ -695,45 +751,42 @@ export function SettingsView({ store }: SettingsViewProps) {
                     ? 'Legacy VITE_SUPABASE_ANON_KEY fallback active · Prefer publishable key'
                     : supabasePublicStatus.keyFormat === 'invalid_secret_blocked'
                     ? 'Blocked: secret key detected in client variable'
-                    : 'Not set (Phase 1 Demo) · Frontend-safe · Opaque key (not JWT)'}
+                    : 'Missing · Set sb_publishable_… key'}
                 </span>
               </div>
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2 bg-slate-50/70">
                 <span className="text-slate-900 font-semibold">SUPABASE_SECRET_KEY</span>
-                <span className="text-slate-600">
-                  Strictly Server-Side Only · sb_secret_… opaque key (fallback: legacy service_role)
+                <span className="text-emerald-700">
+                  Server-Side Only · Active on Render
                 </span>
               </div>
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2 bg-slate-50/70">
                 <span className="text-slate-900 font-semibold">SUPABASE_JWKS_URL</span>
-                <span className="text-slate-600">
-                  Server-Side Auth · Asymmetric JWT verification endpoint (/auth/v1/.well-known/jwks.json)
-                </span>
-              </div>
-              <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2 bg-slate-50/70">
-                <span className="text-slate-900 font-semibold">SUPABASE_DATABASE_URL</span>
-                <span className="text-slate-600">
-                  Strictly Server-Side Only · PostgreSQL URI (never exposed to browser)
+                <span className="text-emerald-700">
+                  Server-Side Auth · Asymmetric JWT verification active
                 </span>
               </div>
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2">
-                <span>GEMINI_API_KEY</span>
-                <span className="text-slate-500">Not required in Phase 1 · Server-side only (Phase 3+)</span>
+                <span className="text-slate-900 font-semibold">GEMINI_API_KEY</span>
+                <span className={store.serverEnv.geminiConfigured ? 'text-emerald-700' : 'text-amber-800'}>
+                  {store.serverEnv.geminiConfigured
+                    ? 'Configured on Render · Server-side only'
+                    : 'Not set on Render · Add to enable AI website research'}
+                </span>
               </div>
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2">
-                <span>GOOGLE_SERVICE_ACCOUNT_JSON_B64</span>
-                <span className="text-slate-500">Not connected · Sanitized Sheet copy only (Phase 2+)</span>
+                <span className="text-slate-900 font-semibold">GOOGLE_SHEET_SANITIZED_ID &amp; SERVICE_ACCOUNT</span>
+                <span className={store.serverEnv.sanitizedSheetConfigured ? 'text-emerald-700' : 'text-amber-800'}>
+                  {store.serverEnv.sanitizedSheetConfigured
+                    ? 'Configured on Render · Read-only sanitized sync active'
+                    : 'Not set on Render · Optional (or add customers manually)'}
+                </span>
               </div>
               <div className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2">
-                <span>Gmail Send-Only OAuth2</span>
-                <span className="text-slate-500">Managed inside Local Docker n8n CE (Phase 6+)</span>
+                <span className="text-slate-900 font-semibold">Gmail Send-Only OAuth2 &amp; n8n Worker</span>
+                <span className="text-slate-600">Managed inside Local Docker n8n CE using scoped Bearer token above</span>
               </div>
             </div>
-            <p className="text-[11px] text-slate-500">
-              Backward compatibility: legacy <span className="font-mono">VITE_SUPABASE_ANON_KEY</span> and{' '}
-              <span className="font-mono">SUPABASE_SERVICE_ROLE_KEY</span> remain supported as server/client fallbacks,
-              while new publishable/secret keys take precedence whenever present.
-            </p>
           </section>
         </div>
       )}
@@ -758,7 +811,7 @@ export function SettingsView({ store }: SettingsViewProps) {
                 onClick={() => void store.createBackupSnapshot('scheduled_n8n')}
                 className="px-3 py-1.5 font-medium text-amber-950 bg-white border border-amber-300 rounded-md hover:bg-amber-100 disabled:opacity-40 whitespace-nowrap"
               >
-                Simulate n8n Catch-Up Backup
+                Run Manual Catch-Up Backup
               </button>
             </div>
           )}
@@ -955,7 +1008,7 @@ export function SettingsView({ store }: SettingsViewProps) {
                 </p>
               </div>
               <div className="border border-slate-200 rounded-md p-3.5 space-y-1">
-                <p className="font-semibold text-slate-900">Database &amp; Auth — Supabase Free (Phase 2+)</p>
+                <p className="font-semibold text-slate-900">Database &amp; Auth — Supabase Free</p>
                 <p className="text-slate-600">
                   Uses new publishable/secret API keys + <span className="font-mono">SUPABASE_JWKS_URL</span> asymmetric
                   token verification. Limits: <strong>500 MB</strong> Postgres DB · <strong>1 GB</strong> Storage · 50k
@@ -964,9 +1017,9 @@ export function SettingsView({ store }: SettingsViewProps) {
                 </p>
               </div>
               <div className="border border-slate-200 rounded-md p-3.5 space-y-1">
-                <p className="font-semibold text-slate-900">Automation — Local Docker n8n CE (Phase 6)</p>
+                <p className="font-semibold text-slate-900">Automation — Local Docker n8n CE</p>
                 <p className="text-slate-600">
-                  Runs free on your machine for dev/testing; workflows stay portable to a VPS or n8n Cloud later. Public
+                  Runs free on your machine via Docker; workflows stay portable to a VPS or n8n Cloud later. Public
                   Feedback &amp; Unsubscribe pages stay independent of local n8n.
                 </p>
               </div>

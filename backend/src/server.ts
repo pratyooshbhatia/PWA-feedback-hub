@@ -71,7 +71,8 @@ app.get('/api/health', rateLimit(60, 60_000), (_req: Request, res: Response) => 
   res.json({
     ok: sb.errors.length === 0,
     service: 'pwa-feedback-hub-backend',
-    phase: supabaseReady ? 'phases-1-to-8-implemented-live-ready' : 'phases-1-to-8-implemented-demo-mode',
+    status: supabaseReady ? 'live-operational' : 'setup-required',
+    phase: supabaseReady ? 'production-live' : 'configuration-pending',
     startedAt: BOOT_TIME,
     uptimeSec: Math.floor(process.uptime()),
     productionSendingEnabled: envConfig.productionSendingEnabled,

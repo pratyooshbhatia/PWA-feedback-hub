@@ -37,8 +37,7 @@ export function getFrontendSupabaseStatus(): FrontendSupabaseStatus {
 }
 
 /**
- * Returns a browser-safe Supabase client when configured for Phase 2+,
- * or null cleanly during Phase 1 Interactive Demo.
+ * Returns the configured browser-safe Supabase client, or null if env vars are missing.
  */
 export function getBrowserSupabaseClient(): SupabaseClient | null {
   if (browserClient) return browserClient;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, ExternalLink, Pencil, Shield } from 'lucide-react';
+import { AlertCircle, ExternalLink, Pencil, RefreshCw, Shield } from 'lucide-react';
 import { formatDateTime, resolveGreeting } from '../../../shared/domain';
 import type { HubStore } from '../demo/useHubStore';
 
@@ -132,14 +132,24 @@ export function ResearchView({ store }: ResearchViewProps) {
                   </span>
                 </div>
               </div>
-              <button
-                onClick={startManualEdit}
-                disabled={!canEdit}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                Manual Edit (Quota Fallback)
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => void store.runLiveWebsiteResearch([selectedCustomer.id])}
+                  disabled={!canEdit || !selectedCustomer.websiteUrl}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Run Live Research
+                </button>
+                <button
+                  onClick={startManualEdit}
+                  disabled={!canEdit}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Manual Edit (Quota Fallback)
+                </button>
+              </div>
             </div>
 
             {selectedResearch?.errorMessage && (
@@ -281,8 +291,8 @@ export function ResearchView({ store }: ResearchViewProps) {
                 <div className="pt-3 border-t border-slate-200 flex items-center gap-2 text-xs text-slate-500">
                   <Shield className="w-4 h-4 text-slate-400 shrink-0" />
                   <span>
-                    Privacy boundary: only cleaned public HTML excerpts are sent to Gemini in Phase 3+; customer email,
-                    Owner, tokens, and private feedback are never transmitted to unpaid AI models.
+                    Privacy boundary: only cleaned public HTML excerpts are sent to Gemini; customer email,
+                    owner name, tokens, and private feedback are never transmitted to unpaid AI models.
                   </span>
                 </div>
               </div>

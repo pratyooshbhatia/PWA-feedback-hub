@@ -59,6 +59,8 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
   }[previewSample];
 
   const defaultSender = state.senderProfiles.find((s) => s.isDefault) ?? state.senderProfiles[0];
+  const appOrigin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://pwa-feedback-hub.vercel.app';
   const livePreview = renderEmailFromTemplate({
     template: {
       ...activeTpl,
@@ -72,9 +74,18 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
     greeting: sampleData.greeting,
     personalizedIntro: sampleData.intro,
     sender: defaultSender,
-    feedbackUrl: 'https://feedback.converttoapp-demo.example/feedback/fbk_demo_urban_9f3a8c72e1',
-    unsubscribeUrl: 'https://feedback.converttoapp-demo.example/unsubscribe/uns_demo_urban_4c8e1a29b0',
+    feedbackUrl: `${appOrigin}/feedback/<opaque-invitation-token>`,
+    unsubscribeUrl: `${appOrigin}/unsubscribe/<opaque-unsubscribe-token>`,
   });
+
+  const sampleLiveFeedbackToken =
+    state.drafts
+      .map((d) => d.renderedBody.match(/https?:\/\/[^\s]+\/feedback\/([^\s]+)/)?.[1])
+      .find(Boolean) ?? null;
+  const sampleLiveUnsubToken =
+    state.drafts
+      .map((d) => d.renderedBody.match(/https?:\/\/[^\s]+\/unsubscribe\/([^\s]+)/)?.[1])
+      .find(Boolean) ?? null;
 
   const handleFileUpload = (e: ChangeEvent<HTMLInputElement>, usage: MediaAsset['usage']) => {
     const file = e.target.files?.[0];
@@ -286,12 +297,12 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
           </div>
         </section>
 
-        {/* Live Fictional Example Preview */}
+        {/* Live Rendered Email Preview */}
         <section className="xl:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Fictional Customer Preview</h3>
-              <p className="text-xs text-slate-500">Examples only · Zero unresolved placeholders</p>
+              <h3 className="text-sm font-semibold text-slate-900">Live Template Preview</h3>
+              <p className="text-xs text-slate-500">Sample copy preview · Zero unresolved placeholders</p>
             </div>
             <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded text-[11px]">
               {(
@@ -336,30 +347,36 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
               Native Branded Public Pages (Independent of Local n8n)
             </h3>
             <p className="text-xs text-slate-600">
-              Test the isolated customer-facing surfaces directly using demo opaque tokens (no admin nav, no PII in URL):
+              Open the isolated customer-facing surfaces directly using a live campaign invitation token (no admin nav,
+              no PII in URL):
             </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => onOpenPublicPreview('feedback', 'fbk_demo_urban_9f3a8c72e1')}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                Open Native Feedback Form
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onOpenPublicPreview('unsubscribe', 'uns_demo_urban_4c8e1a29b0')}
-                className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                Open Native Unsubscribe Page
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onOpenPublicPreview('feedback', 'fbk_demo_expired_000000')}
-                className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-md hover:bg-amber-100 whitespace-nowrap"
-              >
-                Test Expired Token Fallback
-              </button>
-            </div>
+            {sampleLiveFeedbackToken || sampleLiveUnsubToken ? (
+              <div className="flex flex-wrap gap-2">
+                {sampleLiveFeedbackToken && (
+                  <button
+                    onClick={() => onOpenPublicPreview('feedback', sampleLiveFeedbackToken)}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    Open Native Feedback Form
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {sampleLiveUnsubToken && (
+                  <button
+                    onClick={() => onOpenPublicPreview('unsubscribe', sampleLiveUnsubToken)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    Open Native Unsubscribe Page
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 italic">
+                Create a campaign cohort with at least one verified eligible customer to generate live opaque invitation
+                tokens for previewing the customer feedback and unsubscribe pages.
+              </p>
+            )}
           </div>
         </section>
       </div>
@@ -372,7 +389,7 @@ export function TemplatesFormView({ store, onOpenPublicPreview }: TemplatesFormV
               Media, Brand Images &amp; Bounded Attachments
             </h2>
             <p className="text-xs text-slate-500">
-              PNG/JPG/WebP/PDF strictly capped at ≤2 MB (stored in Supabase Storage in Phase 2+, never raw Postgres blobs).
+              PNG/JPG/WebP/PDF strictly capped at ≤2 MB (stored in Supabase Storage, never raw Postgres blobs).
               Attachments default OFF on cold feedback emails to protect personal Gmail deliverability.
             </p>
           </div>

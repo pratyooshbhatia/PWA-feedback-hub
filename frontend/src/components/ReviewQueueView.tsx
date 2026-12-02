@@ -115,19 +115,34 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeDraft?.id, filteredDrafts]);
 
+  const extractedFeedbackUrl = activeDraft?.renderedBody.match(/https?:\/\/[^\s]+\/feedback\/([^\s]+)/);
+  const extractedUnsubUrl = activeDraft?.renderedBody.match(/https?:\/\/[^\s]+\/unsubscribe\/([^\s]+)/);
+
   const liveRenderedBody = useMemo(() => {
     if (bodyEditMode === 'full_body') return fullBody;
     if (!activeTemplate || !activeSender) return fullBody;
-    const baseUrl = 'https://feedback.converttoapp-demo.example';
+    const baseUrl =
+      typeof window !== 'undefined' ? window.location.origin : 'https://pwa-feedback-hub.vercel.app';
     return renderEmailFromTemplate({
       template: activeTemplate,
       greeting,
       personalizedIntro: intro,
       sender: activeSender,
-      feedbackUrl: `${baseUrl}/feedback/${activeInvitation?.feedbackToken ?? 'demo'}`,
-      unsubscribeUrl: `${baseUrl}/unsubscribe/${activeInvitation?.unsubscribeToken ?? 'demo'}`,
+      feedbackUrl: extractedFeedbackUrl?.[0] ?? `${baseUrl}/feedback/${activeInvitation?.feedbackToken ?? 'token'}`,
+      unsubscribeUrl:
+        extractedUnsubUrl?.[0] ?? `${baseUrl}/unsubscribe/${activeInvitation?.unsubscribeToken ?? 'token'}`,
     });
-  }, [activeInvitation, activeSender, activeTemplate, bodyEditMode, fullBody, greeting, intro]);
+  }, [
+    activeInvitation,
+    activeSender,
+    activeTemplate,
+    bodyEditMode,
+    extractedFeedbackUrl,
+    extractedUnsubUrl,
+    fullBody,
+    greeting,
+    intro,
+  ]);
 
   const hasUnsavedChanges = Boolean(
     activeDraft &&
@@ -143,9 +158,9 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
         intro,
         activeResearch?.observations ?? [],
         activeDraft?.evidenceRefs ?? [],
-        activeTemplate.typography.introMinWords,
-        activeTemplate.typography.introMaxWords,
-        activeDraft?.isFallbackIntro ?? false
+        Math.min(20, activeTemplate.typography.introMinWords),
+        Math.max(65, activeTemplate.typography.introMaxWords),
+        (activeResearch?.observations ?? []).length === 0 || (activeDraft?.evidenceRefs ?? []).length === 0
       ),
     [activeDraft, activeResearch, activeTemplate.typography, intro]
   );
@@ -158,9 +173,9 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
       )
     : { eligible: false, reasons: ['Missing customer'] };
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!activeDraft) return;
-    store.editDraft(activeDraft.id, {
+    await store.editDraft(activeDraft.id, {
       subject,
       greeting,
       personalizedIntro: intro,
@@ -168,10 +183,10 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
     });
   };
 
-  const handleApprove = (advanceNext: boolean) => {
+  const handleApprove = async (advanceNext: boolean) => {
     if (!activeDraft) return;
     if (hasUnsavedChanges) {
-      store.editDraft(activeDraft.id, {
+      await store.editDraft(activeDraft.id, {
         subject,
         greeting,
         personalizedIntro: intro,
@@ -180,7 +195,7 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
       notify('warning', 'Saved edits first. Review the updated version and click Approve once more.');
       return;
     }
-    const ok = store.reviewDraftDecision(activeDraft.id, 'APPROVED');
+    const ok = await store.reviewDraftDecision(activeDraft.id, 'APPROVED');
     if (ok && advanceNext) {
       const next = filteredDrafts.find(
         (d) => d.id !== activeDraft.id && (d.status === 'READY_FOR_REVIEW' || d.status === 'INVALIDATED')
@@ -189,9 +204,9 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
     }
   };
 
-  const handleDisapprove = () => {
+  const handleDisapprove = async () => {
     if (!activeDraft) return;
-    store.reviewDraftDecision(activeDraft.id, 'DISAPPROVED', disapproveReason);
+    await store.reviewDraftDecision(activeDraft.id, 'DISAPPROVED', disapproveReason);
     setDisapproveReason('');
     setShowDisapproveModal(false);
   };
@@ -405,23 +420,27 @@ export function ReviewQueueView({ store, onOpenPublicPreview }: ReviewQueueViewP
               )}
             </div>
 
-            {/* Public Link Testing Shortcuts */}
-            {activeInvitation && (
+            {/* Public Link Preview Shortcuts */}
+            {(extractedFeedbackUrl?.[1] || extractedUnsubUrl?.[1]) && (
               <div className="pt-3 border-t border-slate-200 space-y-1.5">
-                <p className="text-xs font-semibold text-slate-700">Test Customer Public Links (Zero PII in URL)</p>
+                <p className="text-xs font-semibold text-slate-700">Customer Public Links (Zero PII in URL)</p>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={() => onOpenPublicPreview('feedback', activeInvitation.feedbackToken)}
-                    className="px-2.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 whitespace-nowrap"
-                  >
-                    Preview Feedback Form
-                  </button>
-                  <button
-                    onClick={() => onOpenPublicPreview('unsubscribe', activeInvitation.unsubscribeToken)}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 whitespace-nowrap"
-                  >
-                    Preview Unsubscribe Page
-                  </button>
+                  {extractedFeedbackUrl?.[1] && (
+                    <button
+                      onClick={() => onOpenPublicPreview('feedback', extractedFeedbackUrl[1])}
+                      className="px-2.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 whitespace-nowrap"
+                    >
+                      Open Live Feedback Form
+                    </button>
+                  )}
+                  {extractedUnsubUrl?.[1] && (
+                    <button
+                      onClick={() => onOpenPublicPreview('unsubscribe', extractedUnsubUrl[1])}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 whitespace-nowrap"
+                    >
+                      Open Live Unsubscribe Page
+                    </button>
+                  )}
                 </div>
               </div>
             )}

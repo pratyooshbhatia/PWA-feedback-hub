@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, CheckCircle2, Lock, ShieldAlert } from 'lucide-react';
 import type { HubStore } from '../demo/useHubStore';
-import { fetchLivePublicFeedback, getApiBaseUrl, postLivePublicFeedback } from '../lib/apiClient';
+import { fetchLivePublicFeedback, postLivePublicFeedback } from '../lib/apiClient';
 
 interface PublicFeedbackPageProps {
   store: HubStore;
@@ -36,16 +36,8 @@ export function PublicFeedbackPage({
   onExitPreview,
 }: PublicFeedbackPageProps) {
   const { state } = store;
-  const isLiveBackendToken = Boolean(getApiBaseUrl()) && !token.startsWith('fbk_demo_');
-  const inv = state.invitations.find((i) => i.feedbackToken === token);
-  const existingSubmission = inv
-    ? state.feedbackResponses.find((r) => r.invitationId === inv.id && r.source === 'native_form')
-    : undefined;
   const [liveInvalid, setLiveInvalid] = useState(false);
-  const [liveLoading, setLiveLoading] = useState(isLiveBackendToken);
-  const isExpired = isLiveBackendToken
-    ? liveInvalid
-    : !inv || inv.revoked || new Date(inv.expiresAt).getTime() < Date.now();
+  const [liveLoading, setLiveLoading] = useState(true);
   const activeTemplate = state.templates[0];
 
   const [ratingChoice, setRatingChoice] = useState<string>('');
@@ -57,11 +49,12 @@ export function PublicFeedbackPage({
   const [contactEmail, setContactEmail] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submittedId, setSubmittedId] = useState<string | null>(existingSubmission?.id ?? null);
+  const [submittedId, setSubmittedId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isLiveBackendToken) return;
     let cancelled = false;
+    setLiveLoading(true);
+    setLiveInvalid(false);
     void fetchLivePublicFeedback(token).then((res) => {
       if (cancelled) return;
       setLiveLoading(false);
@@ -74,7 +67,9 @@ export function PublicFeedbackPage({
     return () => {
       cancelled = true;
     };
-  }, [isLiveBackendToken, token]);
+  }, [token]);
+
+  const isExpired = liveInvalid;
 
   const toggleArea = (area: string) => {
     setAreas((prev) => (prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area]));
@@ -90,44 +85,24 @@ export function PublicFeedbackPage({
     const isUnrated = ratingChoice === 'not_used_enough';
     const numericRating = isUnrated ? null : (Number(ratingChoice) as 1 | 2 | 3 | 4 | 5);
 
-    if (isLiveBackendToken) {
-      setSubmitting(true);
-      try {
-        const res = await postLivePublicFeedback(token, {
-          satisfactionRating: numericRating,
-          whatsWorking: workingWell,
-          difficulties,
-          featureRequests,
-          improvementAreas: areas,
-          followUpConsent: followUpConsent === 'yes',
-        });
-        if (!res || !res.ok) {
-          setErrorMsg(res?.data?.error ?? 'Could not save your feedback. Please try again.');
-          return;
-        }
-        setSubmittedId(res.data.responseId ?? 'SAVED');
-      } finally {
-        setSubmitting(false);
+    setSubmitting(true);
+    try {
+      const res = await postLivePublicFeedback(token, {
+        satisfactionRating: numericRating,
+        whatsWorking: workingWell,
+        difficulties,
+        featureRequests,
+        improvementAreas: areas,
+        followUpConsent: followUpConsent === 'yes',
+      });
+      if (!res || !res.ok) {
+        setErrorMsg(res?.data?.error ?? 'Could not save your feedback. Please try again.');
+        return;
       }
-      return;
+      setSubmittedId(res.data.responseId ?? 'SAVED');
+    } finally {
+      setSubmitting(false);
     }
-
-    const result = store.submitPublicFeedback({
-      feedbackToken: token,
-      satisfactionRating: numericRating,
-      unratedReason: isUnrated ? 'not_used_enough' : null,
-      workingWell,
-      difficulties,
-      improvementAreas: areas,
-      featureRequests,
-      followUpConsent,
-      preferredContactEmail: followUpConsent === 'yes' && contactEmail.trim() ? contactEmail.trim() : null,
-    });
-    if (!result.ok) {
-      setErrorMsg(result.error ?? 'Could not save your feedback. Please try again.');
-      return;
-    }
-    setSubmittedId(result.responseId ?? 'SAVED');
   };
 
   return (

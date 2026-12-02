@@ -12,10 +12,9 @@ import type { HubStore } from '../demo/useHubStore';
 
 interface SuppressionViewProps {
   store: HubStore;
-  onOpenPublicPreview: (mode: 'feedback' | 'unsubscribe', token: string) => void;
 }
 
-export function SuppressionView({ store, onOpenPublicPreview }: SuppressionViewProps) {
+export function SuppressionView({ store }: SuppressionViewProps) {
   const { state, can, notify } = store;
   const canManage = can('manage_suppressions');
   const canViewPii = can('view_pii');
@@ -77,7 +76,7 @@ export function SuppressionView({ store, onOpenPublicPreview }: SuppressionViewP
       s.consentRestorationNote ?? '',
     ]);
     triggerFileDownload(
-      'pwa-feedback-hub-suppressions-demo.csv',
+      'pwa-feedback-hub-suppressions.csv',
       buildSafeCsv(headers, rows),
       'text/csv;charset=utf-8'
     );
@@ -120,12 +119,6 @@ export function SuppressionView({ store, onOpenPublicPreview }: SuppressionViewP
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => onOpenPublicPreview('unsubscribe', 'uns_demo_cedar_9d3a1f52b8')}
-            className="px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 whitespace-nowrap"
-          >
-            Simulate Customer Opt-Out
-          </button>
           <button
             onClick={() => setShowAddModal(true)}
             disabled={!canManage}

@@ -103,7 +103,7 @@ export async function postLivePublicUnsubscribe(token: string, scope: OptOutScop
 
 export async function callAuthenticatedAdminApi<T = Record<string, unknown>>(
   path: string,
-  method: 'GET' | 'POST' | 'PATCH' = 'POST',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'POST',
   body?: unknown
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const base = getApiBaseUrl();

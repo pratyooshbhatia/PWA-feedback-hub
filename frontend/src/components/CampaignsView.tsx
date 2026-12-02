@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import {
+  Copy,
   FlaskConical,
   Pause,
   Play,
   Plus,
   Search,
-  Send,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -247,7 +247,7 @@ export function CampaignsView({ store }: CampaignsViewProps) {
                     className="px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    Start (Test Mode)
+                    Start Campaign
                   </button>
                 ) : null}
               </div>
@@ -282,7 +282,7 @@ export function CampaignsView({ store }: CampaignsViewProps) {
                   <th className="py-2.5 px-3">Message / Gmail Thread ID</th>
                   <th className="py-2.5 px-3">Linked Response</th>
                   <th className="py-2.5 px-3">Suppression</th>
-                  <th className="py-2.5 px-3 text-right">Test Send</th>
+                  <th className="py-2.5 px-3 text-right">Draft Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs">
@@ -337,12 +337,18 @@ export function CampaignsView({ store }: CampaignsViewProps) {
                       <td className="py-2.5 px-3 align-top text-right">
                         {draft && (
                           <button
-                            onClick={() => store.runSimulatedTestSend(activeCampaign.id, draft.id)}
-                            disabled={!canManage}
-                            className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(`Subject: ${draft.subject}\n\n${draft.renderedBody}`);
+                                store.notify('info', `Copied draft ${draft.id} to clipboard.`);
+                              } catch {
+                                store.notify('warning', 'Clipboard unavailable in this browser context.');
+                              }
+                            }}
+                            className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 inline-flex items-center gap-1 whitespace-nowrap"
                           >
-                            <Send className="w-3 h-3 text-indigo-600" />
-                            Admin Test
+                            <Copy className="w-3 h-3 text-indigo-600" />
+                            Copy Draft
                           </button>
                         )}
                       </td>
@@ -405,12 +411,22 @@ export function CampaignsView({ store }: CampaignsViewProps) {
               {dryRunCampaign.campaignType === 'PRODUCT_UPDATE_NEWSLETTER' &&
                 ' Feature Newsletter enforces strict separate newsletter opt-in verification.'}
             </p>
-            <div className="flex justify-end pt-2 border-t border-slate-200">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 onClick={() => setDryRunCampaign(null)}
-                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
               >
-                Close Dry Run
+                Close
+              </button>
+              <button
+                disabled={!canManage}
+                onClick={async () => {
+                  await store.runLiveDryRun(dryRunCampaign.id);
+                  setDryRunCampaign(null);
+                }}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
+              >
+                Verify Live Dry-Run in Supabase
               </button>
             </div>
           </div>

@@ -18,6 +18,7 @@ export interface SupabaseServerConfig {
 export interface BackendEnvConfig {
   port: number;
   nodeEnv: string;
+  publicAppUrl: string;
   corsAllowedOrigins: string[];
   productionSendingEnabled: boolean;
   testModeDefault: boolean;
@@ -167,9 +168,14 @@ export function loadBackendEnv(env: Record<string, string | undefined> = process
   }
   const corsAllowedOrigins = Array.from(originSet);
 
+  const publicAppUrl =
+    (env.PUBLIC_APP_URL && normalizeOrigin(env.PUBLIC_APP_URL)) ||
+    'https://pwa-feedback-hub.vercel.app';
+
   return {
     port: Number(env.PORT || 4000),
     nodeEnv: env.NODE_ENV || 'development',
+    publicAppUrl,
     corsAllowedOrigins,
     productionSendingEnabled: env.PRODUCTION_SENDING_ENABLED === 'true',
     testModeDefault: env.TEST_MODE_DEFAULT === 'true',

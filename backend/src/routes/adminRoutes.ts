@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { normalizeEmail, resolveGreeting, runAntiSlopCheck } from '../../../shared/domain';
+import { normalizeEmail, renderEmailFromTemplate, resolveGreeting, runAntiSlopCheck } from '../../../shared/domain';
 import type {
   CampaignType,
   EmailTonePreference,
   OptOutScope,
   ServiceTokenScope,
+  TemplateVersion,
+  TypographyConfig,
   WorkspaceRole,
 } from '../../../shared/types';
 import { requireAdminAuth } from '../auth/supabase';
@@ -24,6 +26,7 @@ import {
   getMemberRoleByEmail,
   recordAuditEvent,
   requireConfiguredSupabase,
+  sha256HexServer,
   upsertSanitizedCustomers,
 } from '../services/supabaseStore';
 import { fetchPublicWebsiteSafely } from '../services/websiteFetcher';
@@ -107,6 +110,110 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         members = refreshed.data ?? [];
       }
 
+      // Ensure baseline production configuration rows exist so FKs on campaigns/templates work immediately
+      const [existingSenders, existingTemplates, existingForms] = await Promise.all([
+        client.from('sender_profiles').select('id').limit(1),
+        client.from('templates').select('id').limit(1),
+        client.from('form_versions').select('id').eq('active', true).limit(1),
+      ]);
+
+      if (!existingSenders.data || existingSenders.data.length === 0) {
+        await client.from('sender_profiles').upsert(
+          {
+            id: 'SND-01',
+            label: 'Founder Primary',
+            display_name: 'Pratyoosh Bhatia',
+            from_email: 'pratyooshbhatia@gmail.com',
+            reply_to_email: 'pratyooshbhatia@gmail.com',
+            signature: 'Best,\nPratyoosh Bhatia\nConvert to App (PWA)',
+            provider_type: 'personal_gmail',
+            n8n_credential_name: 'Gmail Send-Only OAuth2',
+            is_default: true,
+          },
+          { onConflict: 'id' }
+        );
+      }
+
+      if (!existingTemplates.data || existingTemplates.data.length === 0) {
+        await client.from('templates').upsert(
+          [
+            {
+              id: 'TPL-FEEDBACK-V1',
+              name: 'Founder 1-to-1 Feedback Outreach',
+              campaign_type: 'FEEDBACK_OUTREACH',
+              version: 1,
+              subject_template: 'Quick question about your Convert to App (PWA) setup',
+              fixed_body:
+                '{{greeting}}\n\n{{personalized_intro}}\n\nI built Convert to App (PWA) on Wix and am collecting direct feedback from site owners so we can fix rough edges in upcoming releases. If you have 60 seconds, I would appreciate hearing what worked well or got in your way:\n\n{{feedback_url}}\n\nYou can also reply directly to this email if you prefer.\n\n{{signature}}\n\n{{opt_out_line}}',
+              include_opt_out_url: true,
+              typography: {
+                emailFontFamily: 'system-sans',
+                emailBodySizePx: 14,
+                emailLineHeight: 1.55,
+                formFontFamily: 'public-sans',
+                formHeadingSizePx: 22,
+                formBodySizePx: 14,
+                writingTone: 'neutral-friendly',
+                introMinWords: 30,
+                introMaxWords: 60,
+              },
+              attachment_ids: [],
+              updated_by: 'pratyooshbhatia@gmail.com',
+            },
+            {
+              id: 'TPL-NEWSLETTER-V1',
+              name: 'Feature Release Newsletter (Opt-In)',
+              campaign_type: 'PRODUCT_UPDATE_NEWSLETTER',
+              version: 1,
+              subject_template: 'What is new in Convert to App (PWA)',
+              fixed_body:
+                '{{greeting}}\n\n{{personalized_intro}}\n\nWe just shipped improvements based on merchant feedback. If you want to share what we should prioritize next, reply directly or leave a note here:\n\n{{feedback_url}}\n\n{{signature}}\n\n{{opt_out_line}}',
+              include_opt_out_url: true,
+              typography: {
+                emailFontFamily: 'system-sans',
+                emailBodySizePx: 14,
+                emailLineHeight: 1.55,
+                formFontFamily: 'public-sans',
+                formHeadingSizePx: 22,
+                formBodySizePx: 14,
+                writingTone: 'neutral-friendly',
+                introMinWords: 30,
+                introMaxWords: 60,
+              },
+              attachment_ids: [],
+              updated_by: 'pratyooshbhatia@gmail.com',
+            },
+          ],
+          { onConflict: 'id' }
+        );
+      }
+
+      if (!existingForms.data || existingForms.data.length === 0) {
+        await client.from('form_versions').upsert(
+          {
+            id: 'FRM-V1',
+            version: 1,
+            title: 'Share feedback on Convert to App (PWA)',
+            intro_copy:
+              'Your answers go directly to the founder so we can follow up personally and resolve any setup or app issues on your Wix site.',
+            privacy_notice_text:
+              'Your response is linked to your site record solely so our team can assist you directly. We never sell or share customer data.',
+            privacy_policy_url: 'https://www.wix.com/app-market/pwa',
+            improvement_options: [
+              'Setup',
+              'Installation experience',
+              'Design & customization',
+              'Performance',
+              'Analytics',
+              'Documentation & support',
+            ],
+            typography: {},
+            active: true,
+          },
+          { onConflict: 'id' }
+        );
+      }
+
       const [
         settingsRes,
         sendersRes,
@@ -166,6 +273,13 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         mode: 'live',
         authenticatedUser: req.adminUser,
         activeMemberId: currentMember?.id ?? 'MEM-01',
+        serverEnv: {
+          productionSendingEnabled: envConfig.productionSendingEnabled,
+          testModeDefault: envConfig.testModeDefault,
+          geminiConfigured: envConfig.geminiConfigured,
+          sanitizedSheetConfigured: envConfig.sanitizedSheetConfigured,
+          n8nBridgeConfigured: envConfig.n8nBridgeConfigured,
+        },
         tables: {
           members,
           settings: settingsRes.data ?? null,
@@ -630,13 +744,14 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           return;
         }
 
-        const [{ data: campaign }, { data: suppression }] = await Promise.all([
+        const [{ data: campaign }, { data: suppression }, { data: researchRow }] = await Promise.all([
           client.from('campaigns').select('campaign_type, template_version_id').eq('id', draft.campaign_id).maybeSingle(),
           client
             .from('suppressions')
             .select('scope, active')
             .eq('normalized_email', String(draft.to_email).toLowerCase())
             .maybeSingle(),
+          client.from('customer_research').select('observations').eq('customer_id', draft.customer_id).maybeSingle(),
         ]);
 
         const campaignType = (campaign?.campaign_type || 'FEEDBACK_OUTREACH') as CampaignType;
@@ -648,10 +763,15 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
           return;
         }
 
-        const antiSlop = runAntiSlopCheck(String(draft.personalized_intro), [], [], 30, 60, false);
+        const observations = Array.isArray(researchRow?.observations)
+          ? (researchRow.observations as Array<{ fact: string; sourceUrl: string; excerpt: string }>)
+          : [];
+        const evidenceRefs = Array.isArray(draft.evidence_refs) ? (draft.evidence_refs as number[]) : [];
+        const isFallback = observations.length === 0 || evidenceRefs.length === 0;
+        const antiSlop = runAntiSlopCheck(String(draft.personalized_intro), observations, evidenceRefs, 20, 65, isFallback);
         if (!antiSlop.passed && req.body?.allowFallbackOverride !== true) {
           res.status(422).json({
-            error: 'Draft failed Anti-Slop validation. Fix issues before approving.',
+            error: `Draft failed Anti-Slop validation: ${antiSlop.issues[0]?.message ?? 'Fix issues before approving.'}`,
             antiSlop,
           });
           return;
@@ -854,6 +974,968 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
         });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Restore validation failed.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/customers — Add a real customer record directly into Supabase
+   */
+  router.post(
+    '/customers',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const websiteTitle = typeof body.websiteTitle === 'string' ? body.websiteTitle.trim() : '';
+        const rawUrl = typeof body.websiteUrl === 'string' ? body.websiteUrl.trim() : '';
+        const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+        const ownerName = typeof body.ownerName === 'string' ? body.ownerName.trim() : null;
+        const subscriptionPlan = typeof body.subscriptionPlan === 'string' && body.subscriptionPlan.trim()
+          ? body.subscriptionPlan.trim()
+          : 'Starter';
+        const sourceCustomerId =
+          typeof body.sourceCustomerId === 'string' && body.sourceCustomerId.trim()
+            ? body.sourceCustomerId.trim()
+            : `WIX-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+        const normalized = normalizeEmail(rawEmail || null);
+        if (!normalized) {
+          res.status(400).json({ error: 'A valid single customer email address is required.' });
+          return;
+        }
+        if (rawUrl) {
+          try {
+            const parsed = new URL(rawUrl);
+            if (!['http:', 'https:'].includes(parsed.protocol)) {
+              res.status(400).json({ error: 'Website URL must use http:// or https://.' });
+              return;
+            }
+          } catch {
+            res.status(400).json({ error: 'Invalid website URL format.' });
+            return;
+          }
+        }
+
+        const requestedPerm = String(body.permissionState || 'UNKNOWN');
+        const dbPerm =
+          requestedPerm === 'VERIFIED_FEEDBACK' || requestedPerm === 'VERIFIED_ALL' || requestedPerm === 'VERIFIED_ALLOWED'
+            ? 'VERIFIED_ALLOWED'
+            : requestedPerm === 'DENIED'
+            ? 'DENIED'
+            : 'UNKNOWN';
+
+        const nowIso = new Date().toISOString();
+        const id = `CUS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const client = requireConfiguredSupabase(envConfig);
+
+        const { data, error } = await client
+          .from('customers')
+          .insert({
+            id,
+            source_customer_id: sourceCustomerId,
+            website_url: rawUrl || null,
+            email: rawEmail,
+            normalized_email: normalized,
+            owner_name: ownerName,
+            website_title: websiteTitle || null,
+            subscription_plan: subscriptionPlan,
+            installation_status: 'LIVE',
+            removal_status: 'ACTIVE',
+            permission_state: dbPerm,
+            newsletter_opt_in: Boolean(body.newsletterOptIn),
+            authorization_basis: typeof body.notes === 'string' && body.notes.trim() ? body.notes.trim() : 'Added manually in dashboard',
+            authorization_verified_by: dbPerm === 'VERIFIED_ALLOWED' ? req.adminUser!.email : null,
+            authorization_verified_at: dbPerm === 'VERIFIED_ALLOWED' ? nowIso : null,
+            last_synced_at: nowIso,
+            updated_at: nowIso,
+          })
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: 'CUSTOMER_ADDED',
+          entityType: 'customer',
+          entityId: id,
+          details: `Added customer ${websiteTitle || id} (${sourceCustomerId}, permission: ${dbPerm}).`,
+        });
+
+        res.status(201).json({ ok: true, customer: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to add customer.' });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/v1/customers/:id/authorization — Persist explicit contact permission state
+   */
+  router.patch(
+    '/customers/:id/authorization',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const customerId = String(req.params.id || '').trim();
+        const rawPerm = String(req.body?.permissionState || 'UNKNOWN');
+        const dbPerm =
+          rawPerm === 'VERIFIED_FEEDBACK' || rawPerm === 'VERIFIED_ALL' || rawPerm === 'VERIFIED_ALLOWED'
+            ? 'VERIFIED_ALLOWED'
+            : rawPerm === 'DENIED'
+            ? 'DENIED'
+            : 'UNKNOWN';
+        const newsletterOptIn = Boolean(req.body?.newsletterOptIn);
+        const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 1000) : '';
+        const nowIso = new Date().toISOString();
+
+        const client = requireConfiguredSupabase(envConfig);
+        const { data, error } = await client
+          .from('customers')
+          .update({
+            permission_state: dbPerm,
+            newsletter_opt_in: newsletterOptIn,
+            authorization_basis: notes || `Verified as ${rawPerm}`,
+            authorization_verified_by: req.adminUser!.email,
+            authorization_verified_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', customerId)
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: 'AUTHORIZATION_UPDATED',
+          entityType: 'customer',
+          entityId: customerId,
+          details: `Updated contact permission to ${rawPerm} (newsletter opt-in: ${newsletterOptIn ? 'yes' : 'no'}).`,
+        });
+
+        res.json({ ok: true, customer: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update contact authorization.' });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/v1/research/:customerId — Save manual website research override
+   */
+  router.patch(
+    '/research/:customerId',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN', 'REVIEWER']),
+    async (req: Request, res: Response) => {
+      try {
+        const customerId = String(req.params.customerId || '').trim();
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const businessName = typeof body.businessName === 'string' ? body.businessName.trim() : null;
+        const businessCategory = typeof body.businessCategory === 'string' ? body.businessCategory.trim() : null;
+        const observationFact = typeof body.observationFact === 'string' ? body.observationFact.trim() : '';
+        const observationExcerpt = typeof body.observationExcerpt === 'string' ? body.observationExcerpt.trim() : '';
+        const nowIso = new Date().toISOString();
+
+        const client = requireConfiguredSupabase(envConfig);
+        const { data: customer } = await client.from('customers').select('website_url').eq('id', customerId).maybeSingle();
+        if (!customer) {
+          res.status(404).json({ error: 'Customer not found.' });
+          return;
+        }
+
+        const observations = observationFact
+          ? [
+              {
+                fact: observationFact,
+                sourceUrl: customer.website_url || 'Manual admin verification',
+                excerpt: observationExcerpt || observationFact,
+              },
+            ]
+          : [];
+
+        const { data, error } = await client
+          .from('customer_research')
+          .upsert(
+            {
+              id: `res_${customerId}`,
+              customer_id: customerId,
+              fetched_url: customer.website_url || null,
+              final_url: customer.website_url || null,
+              research_status: 'MANUAL_OVERRIDE',
+              business_name: businessName,
+              business_type: businessCategory,
+              observations,
+              confidence: 'MEDIUM',
+              model_used: 'manual-override',
+              used_fallback: false,
+              human_edited: true,
+              fetched_at: nowIso,
+              updated_at: nowIso,
+            },
+            { onConflict: 'customer_id' }
+          )
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'REVIEWER',
+          action: 'MANUAL_RESEARCH_UPDATED',
+          entityType: 'customer_research',
+          entityId: customerId,
+          details: 'Saved manual website research facts in Supabase.',
+        });
+
+        res.json({ ok: true, research: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save manual research.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/campaigns — Create live campaign cohort and generate invitations & review drafts for eligible customers
+   */
+  router.post(
+    '/campaigns',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        const campaignType = (body.campaignType === 'PRODUCT_UPDATE_NEWSLETTER'
+          ? 'PRODUCT_UPDATE_NEWSLETTER'
+          : 'FEEDBACK_OUTREACH') as CampaignType;
+        const dailyCap = Math.min(200, Math.max(1, Number(body.dailyCap || 15)));
+        if (!name) {
+          res.status(400).json({ error: 'Campaign name is required.' });
+          return;
+        }
+
+        const client = requireConfiguredSupabase(envConfig);
+        const [tplRes, formRes, senderRes, customersRes, researchRes, supRes] = await Promise.all([
+          client.from('templates').select('*'),
+          client.from('form_versions').select('*').eq('active', true).limit(1).maybeSingle(),
+          client.from('sender_profiles').select('*'),
+          client.from('customers').select('*').eq('permission_state', 'VERIFIED_ALLOWED').eq('source_deleted', false),
+          client.from('customer_research').select('*'),
+          client.from('suppressions').select('normalized_email, scope, active').eq('active', true),
+        ]);
+
+        const templates = tplRes.data ?? [];
+        const senders = senderRes.data ?? [];
+        const templateRow =
+          templates.find((t) => t.id === body.templateVersionId) ??
+          templates.find((t) => t.campaign_type === campaignType) ??
+          templates[0];
+        const senderRow =
+          senders.find((s) => s.id === body.senderProfileId) ??
+          senders.find((s) => s.is_default) ??
+          senders[0];
+
+        if (!templateRow || !formRes.data || !senderRow) {
+          res.status(400).json({ error: 'Baseline template, form version, and sender profile are required.' });
+          return;
+        }
+
+        const id = `CMP-${new Date().getFullYear()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const nowIso = new Date().toISOString();
+
+        const { data: campaign, error: campErr } = await client
+          .from('campaigns')
+          .insert({
+            id,
+            name,
+            campaign_type: campaignType,
+            status: 'DRAFT',
+            template_version_id: templateRow.id,
+            form_version_id: formRes.data.id,
+            sender_profile_id: senderRow.id,
+            daily_send_cap: dailyCap,
+            test_mode: envConfig.testModeDefault,
+            created_by: req.adminUser!.email,
+            created_at: nowIso,
+            updated_at: nowIso,
+          })
+          .select('*')
+          .single();
+
+        if (campErr) throw new Error(campErr.message);
+
+        // Generate invitations & review drafts for eligible verified customers
+        const supMap = new Map((supRes.data ?? []).map((s) => [String(s.normalized_email).toLowerCase(), String(s.scope)]));
+        const researchMap = new Map((researchRes.data ?? []).map((r) => [String(r.customer_id), r]));
+        const seenEmails = new Set<string>();
+        const appOrigin = (envConfig.publicAppUrl || 'https://pwa-feedback-hub.vercel.app').replace(/\/+$/, '');
+        let draftsCreated = 0;
+
+        const tplShape: TemplateVersion = {
+          id: String(templateRow.id),
+          versionNumber: Number(templateRow.version ?? 1),
+          name: String(templateRow.name),
+          campaignType,
+          format: 'plain_text',
+          subject: String(templateRow.subject_template),
+          fixedBody: String(templateRow.fixed_body),
+          includeOptOutUrl: Boolean(templateRow.include_opt_out_url ?? true),
+          typography: (templateRow.typography ?? {}) as TypographyConfig,
+          mediaAssetIds: [],
+          createdAt: nowIso,
+          createdBy: req.adminUser!.email,
+          isActive: true,
+        };
+        const senderShape = {
+          id: String(senderRow.id),
+          label: String(senderRow.label),
+          displayName: String(senderRow.display_name),
+          fromEmail: String(senderRow.from_email),
+          replyToEmail: String(senderRow.reply_to_email),
+          signature: String(senderRow.signature),
+          providerType: (senderRow.provider_type === 'business_mailbox' ? 'business_mailbox' : 'personal_gmail') as
+            | 'business_mailbox'
+            | 'personal_gmail',
+          n8nCredentialName: String(senderRow.n8n_credential_name ?? ''),
+          isDefault: Boolean(senderRow.is_default),
+          createdAt: nowIso,
+        };
+
+        for (const cust of customersRes.data ?? []) {
+          const normEmail = normalizeEmail(cust.normalized_email || cust.email);
+          if (!normEmail || cust.removal_status === 'REMOVED' || cust.installation_status === 'REMOVED') continue;
+          if (campaignType === 'PRODUCT_UPDATE_NEWSLETTER' && !cust.newsletter_opt_in) continue;
+          if (isSuppressedForCampaignType(supMap.get(normEmail), campaignType)) continue;
+          if (seenEmails.has(normEmail)) continue;
+          seenEmails.add(normEmail);
+
+          const invId = `INV-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+          const draftId = `DRF-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+          const rawFeedbackToken = `fbk_${crypto.randomBytes(18).toString('hex')}`;
+          const rawUnsubToken = `uns_${crypto.randomBytes(18).toString('hex')}`;
+
+          const { error: invErr } = await client.from('campaign_invitations').insert({
+            id: invId,
+            campaign_id: id,
+            customer_id: cust.id,
+            feedback_token_hash: sha256HexServer(rawFeedbackToken),
+            unsubscribe_token_hash: sha256HexServer(rawUnsubToken),
+          });
+          if (invErr) continue;
+
+          const resRow = researchMap.get(String(cust.id));
+          const observations = Array.isArray(resRow?.observations)
+            ? (resRow.observations as Array<{ fact?: string }>)
+            : [];
+          const greetingObj = resolveGreeting(
+            cust.owner_name ? String(cust.owner_name) : null,
+            resRow?.business_name ? String(resRow.business_name) : null,
+            cust.website_title ? String(cust.website_title) : null,
+            cust.website_url ? String(cust.website_url) : null
+          );
+          const firstFact = observations[0]?.fact?.trim();
+          const intro = firstFact
+            ? `Your website highlights ${firstFact.replace(/\.$/, '').toLowerCase()}. Offering an installable web app can give returning visitors a straightforward shortcut right from their phone home screen.`
+            : 'Thank you for trying Convert to App (PWA) on your Wix site. An installable web app gives returning mobile visitors a quick shortcut to reopen your site directly from their home screen.';
+
+          const renderedBody = renderEmailFromTemplate({
+            template: tplShape,
+            greeting: greetingObj.greeting,
+            personalizedIntro: intro,
+            sender: senderShape,
+            feedbackUrl: `${appOrigin}/feedback/${rawFeedbackToken}`,
+            unsubscribeUrl: `${appOrigin}/unsubscribe/${rawUnsubToken}`,
+          });
+
+          const contentHash = computeServerDraftHash({
+            toEmail: normEmail,
+            subject: tplShape.subject,
+            greeting: greetingObj.greeting,
+            personalizedIntro: intro,
+            renderedBody,
+            templateVersionId: tplShape.id,
+          });
+
+          const { error: drfErr } = await client.from('email_drafts').insert({
+            id: draftId,
+            invitation_id: invId,
+            campaign_id: id,
+            customer_id: cust.id,
+            version: 1,
+            status: 'READY_FOR_REVIEW',
+            to_email: normEmail,
+            subject: tplShape.subject,
+            greeting: greetingObj.greeting,
+            greeting_source: greetingObj.source,
+            greeting_warning: greetingObj.warning,
+            personalized_intro: intro,
+            rendered_body: renderedBody,
+            evidence_refs: firstFact ? [0] : [],
+            content_hash_sha256: contentHash,
+            anti_slop_report: runAntiSlopCheck(intro, [], firstFact ? [0] : [], 20, 65, !firstFact),
+            updated_at: nowIso,
+          });
+          if (!drfErr) draftsCreated++;
+        }
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: 'CAMPAIGN_CREATED',
+          entityType: 'campaign',
+          entityId: id,
+          details: `Created campaign "${name}" (${campaignType}, cap ${dailyCap}/day) with ${draftsCreated} review draft(s).`,
+        });
+
+        res.status(201).json({ ok: true, campaign, draftsCreated });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create campaign.' });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/v1/campaigns/:id — Update live campaign status
+   */
+  router.patch(
+    '/campaigns/:id',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const campaignId = String(req.params.id || '').trim();
+        const status = String(req.body?.status || '').toUpperCase();
+        const allowed = ['DRAFT', 'DRY_RUN_READY', 'ACTIVE', 'PAUSED', 'COMPLETED'];
+        if (!allowed.includes(status)) {
+          res.status(400).json({ error: `Invalid campaign status. Allowed: ${allowed.join(', ')}` });
+          return;
+        }
+        const client = requireConfiguredSupabase(envConfig);
+        const { data, error } = await client
+          .from('campaigns')
+          .update({ status, updated_at: new Date().toISOString() })
+          .eq('id', campaignId)
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: `CAMPAIGN_${status}`,
+          entityType: 'campaign',
+          entityId: campaignId,
+          details: `Campaign status updated to ${status}.`,
+        });
+
+        res.json({ ok: true, campaign: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update campaign status.' });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/v1/drafts/:id — Edit draft content (DB trigger automatically invalidates prior approval)
+   */
+  router.patch(
+    '/drafts/:id',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN', 'REVIEWER']),
+    async (req: Request, res: Response) => {
+      try {
+        const draftId = String(req.params.id || '').trim();
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+        const greeting = typeof body.greeting === 'string' ? body.greeting.trim() : '';
+        const personalizedIntro = typeof body.personalizedIntro === 'string' ? body.personalizedIntro.trim() : '';
+        const renderedBody = typeof body.renderedBody === 'string' ? body.renderedBody : '';
+
+        if (!subject || !renderedBody) {
+          res.status(400).json({ error: 'Subject and renderedBody are required.' });
+          return;
+        }
+
+        const client = requireConfiguredSupabase(envConfig);
+        const { data: existing } = await client.from('email_drafts').select('*').eq('id', draftId).maybeSingle();
+        if (!existing) {
+          res.status(404).json({ error: 'Draft not found.' });
+          return;
+        }
+        if (existing.status === 'SENT') {
+          res.status(409).json({ error: 'Sent drafts are immutable and cannot be edited.' });
+          return;
+        }
+
+        const { data: campaign } = await client
+          .from('campaigns')
+          .select('template_version_id')
+          .eq('id', existing.campaign_id)
+          .maybeSingle();
+
+        const nextHash = computeServerDraftHash({
+          toEmail: String(existing.to_email),
+          subject,
+          greeting,
+          personalizedIntro,
+          renderedBody,
+          templateVersionId: String(campaign?.template_version_id || 'tpl_default'),
+        });
+
+        const wasApproved = existing.status === 'APPROVED' || existing.status === 'QUEUED';
+        const { data, error } = await client
+          .from('email_drafts')
+          .update({
+            version: Number(existing.version ?? 1) + 1,
+            subject,
+            greeting,
+            personalized_intro: personalizedIntro,
+            rendered_body: renderedBody,
+            content_hash_sha256: nextHash,
+            status: wasApproved ? 'INVALIDATED' : 'READY_FOR_REVIEW',
+            approved_version: null,
+            approved_content_hash: null,
+            approved_by: null,
+            approved_at: null,
+            disapproved_reason: null,
+          })
+          .eq('id', draftId)
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'REVIEWER',
+          action: wasApproved ? 'DRAFT_EDITED_APPROVAL_INVALIDATED' : 'DRAFT_EDITED',
+          entityType: 'email_draft',
+          entityId: draftId,
+          details: wasApproved
+            ? 'Edited approved draft; version incremented and prior approval invalidated.'
+            : 'Updated draft copy in review editor.',
+        });
+
+        res.json({ ok: true, draft: data, wasApproved });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save draft.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/drafts/:id/decision — Disapprove or Skip a draft
+   */
+  router.post(
+    '/drafts/:id/decision',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN', 'REVIEWER']),
+    async (req: Request, res: Response) => {
+      try {
+        const draftId = String(req.params.id || '').trim();
+        const decision = String(req.body?.decision || '').toUpperCase();
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : null;
+        if (decision !== 'DISAPPROVED' && decision !== 'SKIPPED') {
+          res.status(400).json({ error: 'Decision must be DISAPPROVED or SKIPPED (use /approve for approvals).' });
+          return;
+        }
+        const client = requireConfiguredSupabase(envConfig);
+        const { data, error } = await client
+          .from('email_drafts')
+          .update({
+            status: decision,
+            approved_version: null,
+            approved_content_hash: null,
+            approved_by: null,
+            approved_at: null,
+            disapproved_reason: decision === 'DISAPPROVED' ? reason || 'Disapproved during review' : null,
+          })
+          .eq('id', draftId)
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'REVIEWER',
+          action: `DRAFT_${decision}`,
+          entityType: 'email_draft',
+          entityId: draftId,
+          details: decision === 'DISAPPROVED' ? `Disapproved: ${reason || 'No reason provided'}` : 'Marked skipped.',
+        });
+
+        res.json({ ok: true, draft: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update draft decision.' });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/v1/templates/:id — Save template copy, typography, and media attachments
+   */
+  router.patch(
+    '/templates/:id',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const templateId = String(req.params.id || '').trim();
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+        const fixedBody = typeof body.fixedBody === 'string' ? body.fixedBody : '';
+        if (!subject || !fixedBody) {
+          res.status(400).json({ error: 'Template subject and fixedBody are required.' });
+          return;
+        }
+
+        const client = requireConfiguredSupabase(envConfig);
+        const { data: existing } = await client.from('templates').select('version').eq('id', templateId).maybeSingle();
+        if (!existing) {
+          res.status(404).json({ error: 'Template not found.' });
+          return;
+        }
+
+        const { data, error } = await client
+          .from('templates')
+          .update({
+            version: Number(existing.version ?? 1) + 1,
+            subject_template: subject,
+            fixed_body: fixedBody,
+            include_opt_out_url: body.includeOptOutUrl !== false,
+            typography: body.typography && typeof body.typography === 'object' ? body.typography : {},
+            attachment_ids: Array.isArray(body.mediaAssetIds) ? body.mediaAssetIds.map(String) : [],
+            updated_by: req.adminUser!.email,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', templateId)
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: 'TEMPLATE_UPDATED',
+          entityType: 'template',
+          entityId: templateId,
+          details: `Saved template ${templateId} v${data.version}.`,
+        });
+
+        res.json({ ok: true, template: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save template.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/media & DELETE /api/v1/media/:id — Bounded media asset registry (<= 2 MB)
+   */
+  router.post(
+    '/media',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
+        const mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
+        const sizeBytes = Number(body.sizeBytes || 0);
+        const allowedMime = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+        if (!filename || !allowedMime.includes(mimeType) || sizeBytes <= 0 || sizeBytes > 2 * 1024 * 1024) {
+          res.status(400).json({ error: 'Valid PNG/JPG/WebP/PDF filename and size <= 2 MB required.' });
+          return;
+        }
+        const id = `MED-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const checksum = sha256HexServer(`${id}:${safeName}:${sizeBytes}:${Date.now()}`);
+        const client = requireConfiguredSupabase(envConfig);
+        const { data, error } = await client
+          .from('media_assets')
+          .insert({
+            id,
+            name: filename,
+            mime_type: mimeType,
+            size_bytes: sizeBytes,
+            storage_bucket: 'workspace-media',
+            storage_path: `uploads/${id}-${safeName}`,
+            checksum_sha256: checksum,
+            uploaded_by: req.adminUser!.email,
+          })
+          .select('*')
+          .single();
+        if (error) throw new Error(error.message);
+        res.status(201).json({ ok: true, asset: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to register media asset.' });
+      }
+    }
+  );
+
+  router.delete(
+    '/media/:id',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const id = String(req.params.id || '').trim();
+        const client = requireConfiguredSupabase(envConfig);
+        const { error } = await client.from('media_assets').delete().eq('id', id);
+        if (error) throw new Error(error.message);
+        res.json({ ok: true, id });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete media asset.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/feedback/manual-reply & PATCH /api/v1/feedback/:id
+   */
+  router.post(
+    '/feedback/manual-reply',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN', 'REVIEWER']),
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const customerId = typeof body.customerId === 'string' && body.customerId.trim() ? body.customerId.trim() : null;
+        const campaignId = typeof body.campaignId === 'string' && body.campaignId.trim() ? body.campaignId.trim() : null;
+        const rawRating = body.rating !== null && body.rating !== undefined && body.rating !== '' ? Number(body.rating) : null;
+        const rating = rawRating !== null && rawRating >= 1 && rawRating <= 5 ? Math.round(rawRating) : null;
+        const workingWell = typeof body.workingWell === 'string' ? body.workingWell.trim().slice(0, 2000) : '';
+        const difficulties = typeof body.difficulties === 'string' ? body.difficulties.trim().slice(0, 2000) : '';
+        const featureRequests = typeof body.featureRequests === 'string' ? body.featureRequests.trim().slice(0, 2000) : '';
+        const followUpConsent = body.followUpConsent === 'yes' || body.followUpConsent === true;
+
+        const client = requireConfiguredSupabase(envConfig);
+        let invitationId: string | null = null;
+        if (customerId && campaignId) {
+          const { data: inv } = await client
+            .from('campaign_invitations')
+            .select('id')
+            .eq('customer_id', customerId)
+            .eq('campaign_id', campaignId)
+            .maybeSingle();
+          invitationId = inv?.id ?? null;
+        }
+
+        const id = `RSP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const { data, error } = await client
+          .from('feedback_responses')
+          .insert({
+            id,
+            invitation_id: invitationId,
+            campaign_id: campaignId,
+            customer_id: customerId,
+            source: 'gmail_reply_manual',
+            satisfaction_rating: rating,
+            whats_working: workingWell,
+            difficulties,
+            feature_requests: featureRequests,
+            improvement_areas: ['Documentation & support'],
+            follow_up_consent: followUpConsent,
+            triage_status: followUpConsent ? 'NEEDS_FOLLOW_UP' : 'NEW',
+            internal_notes: `Logged manually by ${req.adminUser!.email} from direct Gmail reply.`,
+          })
+          .select('*')
+          .single();
+
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'REVIEWER',
+          action: 'MANUAL_EMAIL_REPLY_LOGGED',
+          entityType: 'feedback_response',
+          entityId: id,
+          details: `Logged direct Gmail reply for customer ${customerId ?? 'unlinked'}.`,
+        });
+
+        res.status(201).json({ ok: true, response: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to log Gmail reply.' });
+      }
+    }
+  );
+
+  router.patch(
+    '/feedback/:id',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN', 'REVIEWER']),
+    async (req: Request, res: Response) => {
+      try {
+        const id = String(req.params.id || '').trim();
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+        if (typeof body.triageStatus === 'string') {
+          const mapped =
+            body.triageStatus === 'ARCHIVED' || body.triageStatus === 'PLANNED'
+              ? 'REVIEWED'
+              : body.triageStatus;
+          if (['NEW', 'REVIEWED', 'NEEDS_FOLLOW_UP', 'RESOLVED', 'IGNORED'].includes(mapped)) {
+            patch.triage_status = mapped;
+          }
+        }
+        if (typeof body.analystNotes === 'string') {
+          patch.internal_notes = body.analystNotes.slice(0, 2000);
+        }
+        const client = requireConfiguredSupabase(envConfig);
+        const { data, error } = await client
+          .from('feedback_responses')
+          .update(patch)
+          .eq('id', id)
+          .select('*')
+          .single();
+        if (error) throw new Error(error.message);
+
+        if (typeof body.backlogItemId === 'string' && body.backlogItemId.trim()) {
+          const { data: bItem } = await client
+            .from('backlog_items')
+            .select('linked_response_ids')
+            .eq('id', body.backlogItemId.trim())
+            .maybeSingle();
+          if (bItem) {
+            const prevIds = Array.isArray(bItem.linked_response_ids) ? bItem.linked_response_ids.map(String) : [];
+            if (!prevIds.includes(id)) {
+              await client
+                .from('backlog_items')
+                .update({ linked_response_ids: [...prevIds, id], updated_at: new Date().toISOString() })
+                .eq('id', body.backlogItemId.trim());
+            }
+          }
+        }
+
+        res.json({ ok: true, response: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update feedback triage.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/backlog — Create product improvement backlog item
+   */
+  router.post(
+    '/backlog',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN', 'REVIEWER']),
+    async (req: Request, res: Response) => {
+      try {
+        const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+        const category = typeof req.body?.category === 'string' ? req.body.category.trim() : 'feature_request';
+        const rawPri = String(req.body?.priority || 'MEDIUM').toUpperCase();
+        const priority = ['HIGH', 'MEDIUM', 'LOW'].includes(rawPri) ? rawPri : 'MEDIUM';
+        if (!title) {
+          res.status(400).json({ error: 'Backlog item title is required.' });
+          return;
+        }
+        const id = `BKL-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const client = requireConfiguredSupabase(envConfig);
+        const { data, error } = await client
+          .from('backlog_items')
+          .insert({
+            id,
+            title,
+            category,
+            priority,
+            status: 'OPEN',
+            linked_response_ids: [],
+          })
+          .select('*')
+          .single();
+        if (error) throw new Error(error.message);
+        res.status(201).json({ ok: true, item: data });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create backlog item.' });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/v1/send-attempts/:id/reconcile — Resolve DELIVERY_UNKNOWN attempt after Gmail Sent check
+   */
+  router.patch(
+    '/send-attempts/:id/reconcile',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const attemptId = String(req.params.id || '').trim();
+        const resolution = String(req.body?.resolution || '').toUpperCase();
+        if (resolution !== 'SENT' && resolution !== 'FAILED_SAFE') {
+          res.status(400).json({ error: 'Resolution must be SENT or FAILED_SAFE.' });
+          return;
+        }
+        const client = requireConfiguredSupabase(envConfig);
+        const { data: attempt } = await client.from('send_attempts').select('*').eq('id', attemptId).maybeSingle();
+        if (!attempt) {
+          res.status(404).json({ error: 'Send attempt not found.' });
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        const { error: updErr } = await client
+          .from('send_attempts')
+          .update({
+            status: resolution,
+            error_message:
+              resolution === 'SENT'
+                ? null
+                : `Confirmed not present in Gmail Sent folder by ${req.adminUser!.email}.`,
+            sent_at: resolution === 'SENT' ? attempt.sent_at || nowIso : null,
+            updated_at: nowIso,
+          })
+          .eq('id', attemptId);
+        if (updErr) throw new Error(updErr.message);
+
+        await client
+          .from('email_drafts')
+          .update({ status: resolution === 'SENT' ? 'SENT' : 'READY_FOR_REVIEW', updated_at: nowIso })
+          .eq('id', attempt.draft_id);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: 'DELIVERY_UNKNOWN_RECONCILED',
+          entityType: 'send_attempt',
+          entityId: attemptId,
+          details: `Manually reconciled DELIVERY_UNKNOWN attempt as ${resolution}.`,
+        });
+
+        res.json({ ok: true, id: attemptId, resolution });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to reconcile send attempt.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/service-tokens/:id/revoke — Revoke an n8n service token immediately
+   */
+  router.post(
+    '/service-tokens/:id/revoke',
+    requireWorkspaceRoles(envConfig, ['OWNER', 'ADMIN']),
+    async (req: Request, res: Response) => {
+      try {
+        const tokenId = String(req.params.id || '').trim();
+        const client = requireConfiguredSupabase(envConfig);
+        const nowIso = new Date().toISOString();
+        const { error } = await client
+          .from('service_tokens')
+          .update({ status: 'revoked', revoked_at: nowIso })
+          .eq('id', tokenId);
+        if (error) throw new Error(error.message);
+
+        await recordAuditEvent(client, {
+          actorEmail: req.adminUser!.email,
+          actorRole: 'ADMIN',
+          action: 'SERVICE_TOKEN_REVOKED',
+          entityType: 'service_token',
+          entityId: tokenId,
+          details: `Revoked n8n service token ${tokenId}.`,
+        });
+
+        res.json({ ok: true, id: tokenId });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to revoke service token.' });
       }
     }
   );

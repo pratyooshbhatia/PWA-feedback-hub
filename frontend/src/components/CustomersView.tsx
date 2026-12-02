@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Download, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
+import { Download, Plus, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import {
   ALLOWLISTED_SHEET_HEADERS,
   buildSafeCsv,
@@ -29,6 +29,16 @@ export function CustomersView({ store }: CustomersViewProps) {
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [syncingSheet, setSyncingSheet] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newSiteTitle, setNewSiteTitle] = useState('');
+  const [newSiteUrl, setNewSiteUrl] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newOwner, setNewOwner] = useState('');
+  const [newPlan, setNewPlan] = useState('Starter');
+  const [newPerm, setNewPerm] = useState<ContactPermissionState>('VERIFIED_FEEDBACK');
+  const [newNewsletter, setNewNewsletter] = useState(false);
+  const [newNotes, setNewNotes] = useState('');
   const [authModalCustomer, setAuthModalCustomer] = useState<Customer | null>(null);
   const [authState, setAuthState] = useState<ContactPermissionState>('VERIFIED_FEEDBACK');
   const [authNewsletter, setAuthNewsletter] = useState(false);
@@ -121,8 +131,29 @@ export function CustomersView({ store }: CustomersViewProps) {
         elig.eligible ? 'Eligible' : elig.reasons.join('; '),
       ];
     });
-    triggerFileDownload('pwa-feedback-hub-customers-demo.csv', buildSafeCsv(headers, rows), 'text/csv;charset=utf-8');
+    triggerFileDownload('pwa-feedback-hub-customers.csv', buildSafeCsv(headers, rows), 'text/csv;charset=utf-8');
     notify('success', `Exported ${filtered.length} customers with CSV formula-injection sanitization.`);
+  };
+
+  const handleAddCustomer = async () => {
+    const ok = await store.addCustomer({
+      websiteTitle: newSiteTitle,
+      websiteUrl: newSiteUrl,
+      email: newEmail,
+      ownerName: newOwner,
+      subscriptionPlan: newPlan,
+      permissionState: newPerm,
+      newsletterOptIn: newNewsletter,
+      notes: newNotes,
+    });
+    if (ok) {
+      setNewSiteTitle('');
+      setNewSiteUrl('');
+      setNewEmail('');
+      setNewOwner('');
+      setNewNotes('');
+      setShowAddModal(false);
+    }
   };
 
   return (
@@ -191,6 +222,14 @@ export function CustomersView({ store }: CustomersViewProps) {
 
         <div className="flex items-center gap-2 shrink-0">
           <button
+            onClick={() => setShowAddModal(true)}
+            disabled={!canManage}
+            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Customer
+          </button>
+          <button
             onClick={() => setShowImportModal(true)}
             className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
@@ -216,15 +255,13 @@ export function CustomersView({ store }: CustomersViewProps) {
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
-                notify(
-                  'info',
-                  `Queued simulated research preview for ${selectedIds.length} selected customer(s). No live requests sent in Phase 1.`
-                );
+                const ids = [...selectedIds];
                 setSelectedIds([]);
+                void store.runLiveWebsiteResearch(ids);
               }}
               className="px-2.5 py-1 bg-indigo-600 text-white font-medium rounded hover:bg-indigo-700 whitespace-nowrap"
             >
-              Simulate Research Batch ({selectedIds.length})
+              Run Live Research ({selectedIds.length})
             </button>
             <button
               onClick={() => setSelectedIds([])}
@@ -380,13 +417,13 @@ export function CustomersView({ store }: CustomersViewProps) {
         </div>
       </div>
 
-      {/* Sanitized Sheet Import Preview Modal */}
+      {/* Sanitized Sheet Sync Modal */}
       {showImportModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">
-                Sanitized Google Sheet Re-Import Preview (Demo)
+                Sanitized Google Sheet Sync
               </h3>
               <button
                 onClick={() => setShowImportModal(false)}
@@ -397,11 +434,19 @@ export function CustomersView({ store }: CustomersViewProps) {
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              In Phase 2+, only a separate read-only sanitized copy of your sheet is connected. All sensitive token,
-              credential, purchase, and device columns are stripped at read time. Re-importing syncs by stable{' '}
+              Connects read-only to your sanitized Google Sheet copy via the backend service account. All sensitive
+              token, credential, purchase, and device columns are stripped at read time. Re-importing syncs by stable{' '}
               <span className="font-mono">ID</span> and <strong>never overwrites</strong> existing feedback,
               approvals, campaign history, or suppression opt-outs.
             </p>
+            {!store.serverEnv.sanitizedSheetConfigured && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-950">
+                Configure <span className="font-mono">GOOGLE_SHEET_SANITIZED_ID</span> and{' '}
+                <span className="font-mono">GOOGLE_SERVICE_ACCOUNT_JSON_B64</span> in your Render backend environment
+                variables to enable live Google Sheet pulls. You can also add customers directly using{' '}
+                <strong>Add Customer</strong>.
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div className="border border-slate-200 rounded-md p-3">
                 <p className="font-semibold text-emerald-800 mb-1.5">
@@ -428,14 +473,129 @@ export function CustomersView({ store }: CustomersViewProps) {
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  store.simulateSanitizedSheetSync();
-                  setShowImportModal(false);
+                onClick={async () => {
+                  setSyncingSheet(true);
+                  const ok = await store.syncSanitizedSheet();
+                  setSyncingSheet(false);
+                  if (ok) setShowImportModal(false);
                 }}
-                disabled={!canManage}
+                disabled={!canManage || syncingSheet}
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
               >
-                Run Simulated Safe Re-Import
+                {syncingSheet ? 'Syncing Sheet…' : 'Sync Google Sheet Now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Customer Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">Add Customer Record</h3>
+              <button
+                onClick={() => setShowAddModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+                aria-label="Close add customer modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Website Title / Business Name</label>
+                <input
+                  value={newSiteTitle}
+                  onChange={(e) => setNewSiteTitle(e.target.value)}
+                  placeholder="e.g. Harbor Bakery"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Public Website URL</label>
+                <input
+                  type="url"
+                  value={newSiteUrl}
+                  onChange={(e) => setNewSiteUrl(e.target.value)}
+                  placeholder="https://example.com"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-md font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Owner Name</label>
+                  <input
+                    value={newOwner}
+                    onChange={(e) => setNewOwner(e.target.value)}
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Plan</label>
+                  <input
+                    value={newPlan}
+                    onChange={(e) => setNewPlan(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Contact Email (required)</label>
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="owner@business.com"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-md font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Contact Permission</label>
+                <select
+                  value={newPerm}
+                  onChange={(e) => setNewPerm(e.target.value as ContactPermissionState)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="VERIFIED_FEEDBACK">VERIFIED_FEEDBACK (1-to-1 feedback eligible)</option>
+                  <option value="UNKNOWN">UNKNOWN (Blocked until verified)</option>
+                  <option value="DENIED">DENIED (Blocked permanently)</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={newNewsletter}
+                  onChange={(e) => setNewNewsletter(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                Explicit opt-in for Product Update Newsletters
+              </label>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Authorization Notes</label>
+                <input
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  placeholder="Source of contact authorization"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                onClick={() => setShowAddModal(false)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void handleAddCustomer()}
+                disabled={!newEmail.trim()}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-40"
+              >
+                Save Customer
               </button>
             </div>
           </div>

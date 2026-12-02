@@ -26,6 +26,14 @@ import type {
   WorkspaceRole,
 } from '../../../shared/types';
 
+export interface ServerEnvStatus {
+  productionSendingEnabled: boolean;
+  testModeDefault: boolean;
+  geminiConfigured: boolean;
+  sanitizedSheetConfigured: boolean;
+  n8nBridgeConfigured: boolean;
+}
+
 export interface LiveBootstrapResponse {
   ok?: boolean;
   error?: string;
@@ -33,6 +41,7 @@ export interface LiveBootstrapResponse {
   code?: string;
   needsMigration?: boolean;
   activeMemberId?: string;
+  serverEnv?: ServerEnvStatus;
   tables?: {
     members?: Array<Record<string, unknown>>;
     settings?: Record<string, unknown> | null;
@@ -173,7 +182,7 @@ function createDefaultSenderProfiles(): SenderProfile[] {
 }
 
 /**
- * Clean empty live workspace state (zero fictional/test records).
+ * Clean empty live workspace state before initial database sync.
  */
 export function createEmptyLiveHubState(): HubState {
   const now = new Date().toISOString();
@@ -307,7 +316,7 @@ export function mapLiveBootstrapToHubState(payload: LiveBootstrapResponse): HubS
       source: String(c.authorization_basis ?? 'Supabase Live DB'),
       verifiedAt: c.authorization_verified_at ? String(c.authorization_verified_at) : null,
       reviewer: c.authorization_verified_by ? String(c.authorization_verified_by) : null,
-      notes: '',
+      notes: c.authorization_basis ? String(c.authorization_basis) : '',
     },
   }));
 
@@ -492,12 +501,33 @@ export function mapLiveBootstrapToHubState(payload: LiveBootstrapResponse): HubS
     history: Array.isArray(s.audit_history) ? (s.audit_history as SuppressionRecord['history']) : [],
   }));
 
+  const backlogLinkByResponseId = new Map<string, string>();
+  const backlogItems: BacklogItem[] = (t.backlogItems ?? []).map((item) => {
+    const pri = String(item.priority ?? 'medium').toLowerCase();
+    const st = String(item.status ?? 'open').toLowerCase();
+    const itemId = String(item.id);
+    if (Array.isArray(item.linked_response_ids)) {
+      for (const respId of item.linked_response_ids) {
+        backlogLinkByResponseId.set(String(respId), itemId);
+      }
+    }
+    return {
+      id: itemId,
+      title: String(item.title),
+      category: String(item.category ?? 'feature_request') as FeedbackTag,
+      priority: (pri === 'high' || pri === 'low' ? pri : 'medium') as BacklogItem['priority'],
+      status: (st === 'planned' || st === 'shipped' ? st : 'open') as BacklogItem['status'],
+      createdAt: String(item.created_at ?? new Date().toISOString()),
+    };
+  });
+
   const feedbackResponses: FeedbackResponse[] = (t.feedbackResponses ?? []).map((r) => {
     const ratingVal = typeof r.satisfaction_rating === 'number' ? r.satisfaction_rating : null;
     const validRating =
       ratingVal === 1 || ratingVal === 2 || ratingVal === 3 || ratingVal === 4 || ratingVal === 5 ? ratingVal : null;
+    const respId = String(r.id);
     return {
-      id: String(r.id),
+      id: respId,
       source:
         r.source === 'gmail_reply_manual'
           ? 'email_manual'
@@ -520,22 +550,9 @@ export function mapLiveBootstrapToHubState(payload: LiveBootstrapResponse): HubS
       preferredContactEmail: null,
       triageStatus: String(r.triage_status ?? 'NEW') as FeedbackResponse['triageStatus'],
       tags: [] as FeedbackTag[],
-      backlogItemId: null,
+      backlogItemId: backlogLinkByResponseId.get(respId) ?? null,
       analystNotes: String(r.internal_notes ?? ''),
       assignedTo: null,
-    };
-  });
-
-  const backlogItems: BacklogItem[] = (t.backlogItems ?? []).map((item) => {
-    const pri = String(item.priority ?? 'medium').toLowerCase();
-    const st = String(item.status ?? 'open').toLowerCase();
-    return {
-      id: String(item.id),
-      title: String(item.title),
-      category: String(item.category ?? 'feature_request') as FeedbackTag,
-      priority: (pri === 'high' || pri === 'low' ? pri : 'medium') as BacklogItem['priority'],
-      status: (st === 'planned' || st === 'shipped' ? st : 'open') as BacklogItem['status'],
-      createdAt: String(item.created_at ?? new Date().toISOString()),
     };
   });
 

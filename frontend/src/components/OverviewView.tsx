@@ -348,44 +348,70 @@ export function OverviewView({ store, campaignFilter, onNavigate }: OverviewView
 
         <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">Integration &amp; ₹0 Free-Tier Health</h2>
-            <p className="text-xs text-slate-500">Honest status — Phase 1 uses simulated local demo state</p>
+            <h2 className="text-sm font-semibold text-slate-900">Integration &amp; Free-Tier Health</h2>
+            <p className="text-xs text-slate-500">Live workspace services connected via Render &amp; Supabase</p>
           </div>
 
           <div className="divide-y divide-slate-200 text-xs">
             <div className="py-2.5 flex items-center justify-between gap-2">
-              <span className="text-slate-700 font-medium">Supabase Free (DB/Auth)</span>
-              <span className="text-amber-800 font-medium">Simulated (Phase 2)</span>
+              <span className="text-slate-700 font-medium">Supabase (DB &amp; Auth)</span>
+              {store.liveError ? (
+                <span className="text-amber-800 font-medium">Needs Attention</span>
+              ) : (
+                <span className="text-emerald-700 font-medium">Connected · Live</span>
+              )}
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-700 font-medium">Sanitized Google Sheet</span>
-              <span className="text-slate-600 font-mono tabular-nums">
-                Demo · {formatDateTime(state.settings.lastSheetSyncAt)}
+              <span
+                className={`font-mono tabular-nums ${
+                  store.serverEnv.sanitizedSheetConfigured ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                {store.serverEnv.sanitizedSheetConfigured
+                  ? state.customers.length > 0
+                    ? `Connected · ${formatDateTime(state.settings.lastSheetSyncAt)}`
+                    : 'Connected · Ready to sync'
+                  : 'Not set on Render'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
-              <span className="text-slate-700 font-medium">Gemini Free Model</span>
-              <span className="text-slate-700 font-mono">{state.settings.activeGeminiModel}</span>
+              <span className="text-slate-700 font-medium">Gemini Research API</span>
+              <span
+                className={`font-mono ${
+                  store.serverEnv.geminiConfigured ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                {store.serverEnv.geminiConfigured ? state.settings.activeGeminiModel : 'API key not set'}
+              </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-700 font-medium">Local Docker n8n CE</span>
               <span className="text-slate-600 inline-flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-amber-700" />
-                Offline (Phase 6)
+                <Clock className="w-3.5 h-3.5 text-slate-500" />
+                {state.serviceTokens.some((t) => t.status === 'active')
+                  ? 'Token issued'
+                  : store.serverEnv.n8nBridgeConfigured
+                  ? 'Bridge ready'
+                  : 'Issue token in Settings'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
-              <span className="text-slate-700 font-medium">Gmail Send-Only OAuth</span>
-              <span className="text-slate-600 inline-flex items-center gap-1">
-                <ShieldAlert className="w-3.5 h-3.5 text-slate-500" />
-                Disconnected (Safe)
+              <span className="text-slate-700 font-medium">Production Sending Lock</span>
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  store.serverEnv.productionSendingEnabled ? 'text-emerald-700' : 'text-amber-800'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                {store.serverEnv.productionSendingEnabled ? 'Enabled (Live)' : 'Locked Off on Render'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-700 font-medium">Last Verified Backup</span>
               <span className="text-emerald-700 inline-flex items-center gap-1 font-mono tabular-nums">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {state.backups[0]?.id ?? 'None'}
+                {state.backups[0]?.id ?? 'None yet'}
               </span>
             </div>
           </div>

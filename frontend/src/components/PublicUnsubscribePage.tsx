@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { OptOutScope } from '../../../shared/types';
 import type { HubStore } from '../demo/useHubStore';
-import { fetchLivePublicUnsubscribe, getApiBaseUrl, postLivePublicUnsubscribe } from '../lib/apiClient';
+import { fetchLivePublicUnsubscribe, postLivePublicUnsubscribe } from '../lib/apiClient';
 
 interface PublicUnsubscribePageProps {
   store: HubStore;
@@ -18,13 +18,8 @@ export function PublicUnsubscribePage({
   onExitPreview,
 }: PublicUnsubscribePageProps) {
   const { state } = store;
-  const isLiveBackendToken = Boolean(getApiBaseUrl()) && !token.startsWith('uns_demo_');
-  const inv = state.invitations.find((i) => i.unsubscribeToken === token);
   const [liveInvalid, setLiveInvalid] = useState(false);
-  const [liveLoading, setLiveLoading] = useState(isLiveBackendToken);
-  const isExpired = isLiveBackendToken
-    ? liveInvalid
-    : !inv || inv.revoked || new Date(inv.expiresAt).getTime() < Date.now();
+  const [liveLoading, setLiveLoading] = useState(true);
 
   const [scope, setScope] = useState<OptOutScope>('feedback');
   const [confirmed, setConfirmed] = useState(false);
@@ -32,8 +27,9 @@ export function PublicUnsubscribePage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isLiveBackendToken) return;
     let cancelled = false;
+    setLiveLoading(true);
+    setLiveInvalid(false);
     void fetchLivePublicUnsubscribe(token).then((res) => {
       if (cancelled) return;
       setLiveLoading(false);
@@ -42,32 +38,24 @@ export function PublicUnsubscribePage({
     return () => {
       cancelled = true;
     };
-  }, [isLiveBackendToken, token]);
+  }, [token]);
+
+  const isExpired = liveInvalid;
 
   const handleConfirm = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (isLiveBackendToken) {
-      setSubmitting(true);
-      try {
-        const res = await postLivePublicUnsubscribe(token, scope);
-        if (!res || !res.ok) {
-          setErrorMsg(res?.data?.error ?? 'Could not update your preferences.');
-          return;
-        }
-        setConfirmed(true);
-      } finally {
-        setSubmitting(false);
+    setSubmitting(true);
+    try {
+      const res = await postLivePublicUnsubscribe(token, scope);
+      if (!res || !res.ok) {
+        setErrorMsg(res?.data?.error ?? 'Could not update your preferences.');
+        return;
       }
-      return;
+      setConfirmed(true);
+    } finally {
+      setSubmitting(false);
     }
-
-    const result = store.confirmPublicOptOut(token, scope);
-    if (!result.ok) {
-      setErrorMsg(result.error ?? 'Could not update your preferences.');
-      return;
-    }
-    setConfirmed(true);
   };
 
   return (
