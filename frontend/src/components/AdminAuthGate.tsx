@@ -2,13 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { Lock, Mail, ShieldCheck } from 'lucide-react';
 import { getBrowserSupabaseClient } from '../lib/supabaseClient';
 
-interface AdminAuthGateProps {
-  onEnterDemoPreview: () => void;
-}
-
 type AuthMode = 'password_signin' | 'magic_link' | 'password_signup';
 
-export function AdminAuthGate({ onEnterDemoPreview }: AdminAuthGateProps) {
+export function AdminAuthGate() {
   const [mode, setMode] = useState<AuthMode>('password_signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -191,13 +187,7 @@ export function AdminAuthGate({ onEnterDemoPreview }: AdminAuthGateProps) {
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
             Organization allowlist enforced
           </span>
-          <button
-            type="button"
-            onClick={onEnterDemoPreview}
-            className="text-indigo-700 hover:underline font-medium"
-          >
-            Open Demo Preview
-          </button>
+          <span className="font-mono text-slate-400">Live Supabase Auth</span>
         </div>
       </div>
     </div>

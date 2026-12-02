@@ -151,6 +151,16 @@ export function createAdminRoutes(envConfig: BackendEnvConfig): Router {
       const currentMember =
         members.find((m) => String(m.email).toLowerCase() === actorEmail) ?? members[0] ?? null;
 
+      // Bind Supabase Auth UUID (auth_user_id) permanently on first verified login
+      if (currentMember && !currentMember.auth_user_id && req.adminUser?.sub) {
+        await client
+          .from('workspace_members')
+          .update({ auth_user_id: req.adminUser.sub, updated_at: new Date().toISOString() })
+          .eq('id', currentMember.id)
+          .is('auth_user_id', null);
+        currentMember.auth_user_id = req.adminUser.sub;
+      }
+
       res.json({
         ok: true,
         mode: 'live',

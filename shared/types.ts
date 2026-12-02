@@ -409,7 +409,7 @@ export interface GeminiModelOption {
 }
 
 export interface AppSettings {
-  environmentMode: 'DEMO_LOCAL';
+  environmentMode: 'LIVE_SUPABASE' | 'DEMO_LOCAL';
   testModeEnabled: boolean;
   productionSendingEnabled: boolean;
   adminTestEmail: string;

@@ -78,9 +78,8 @@ export function AppShell() {
   const supabaseStatus = getFrontendSupabaseStatus();
   const [authReady, setAuthReady] = useState(!supabaseStatus.configured);
   const [authEmail, setAuthEmail] = useState<string | null>(null);
-  const [forceDemoPreview, setForceDemoPreview] = useState(false);
 
-  const isLiveAuthenticated = supabaseStatus.configured && Boolean(authEmail) && !forceDemoPreview;
+  const isLiveAuthenticated = supabaseStatus.configured && Boolean(authEmail);
   const store = useHubStore({ liveMode: isLiveAuthenticated, authEmail });
 
   const [activeNav, setActiveNav] = useState<NavId>('overview');
@@ -120,10 +119,9 @@ export function AppShell() {
       await client.auth.signOut();
     }
     setAuthEmail(null);
-    setForceDemoPreview(false);
   };
 
-  // Render completely isolated public customer surfaces (never blocked by admin login!)
+  // Render completely isolated public customer surfaces (never blocked by admin login)
   if (publicPreview?.mode === 'feedback') {
     return (
       <PublicFeedbackPage
@@ -145,18 +143,31 @@ export function AppShell() {
     );
   }
 
-  // When Supabase keys are configured, open directly into Live Auth (NOT Demo Mode)
-  if (supabaseStatus.configured && !forceDemoPreview) {
-    if (!authReady) {
-      return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center text-xs text-slate-600">
-          Checking Supabase workspace session…
+  if (!supabaseStatus.configured) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-3 text-xs">
+          <h1 className="text-base font-semibold text-slate-900">Supabase configuration required</h1>
+          <p className="text-slate-600">
+            Add <span className="font-mono">VITE_SUPABASE_URL</span>,{' '}
+            <span className="font-mono">VITE_SUPABASE_PUBLISHABLE_KEY</span>, and{' '}
+            <span className="font-mono">VITE_API_BASE_URL</span> in your frontend environment variables, then redeploy.
+          </p>
         </div>
-      );
-    }
-    if (!authEmail) {
-      return <AdminAuthGate onEnterDemoPreview={() => setForceDemoPreview(true)} />;
-    }
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-xs text-slate-600">
+        Checking Supabase workspace session…
+      </div>
+    );
+  }
+
+  if (!authEmail) {
+    return <AdminAuthGate />;
   }
 
   const pendingReviewCount = store.state.drafts.filter(
@@ -174,77 +185,30 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Mode & Safety Banner */}
-      <div
-        className={`${
-          isLiveAuthenticated ? 'bg-slate-900 text-slate-100 border-slate-800' : 'bg-amber-950 text-amber-50 border-amber-900'
-        } px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border-b`}
-      >
+      {/* Live Workspace Header Bar */}
+      <div className="bg-slate-900 text-slate-100 border-slate-800 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border-b">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-          <span className={`font-semibold tracking-tight ${isLiveAuthenticated ? 'text-emerald-300' : 'text-amber-200'}`}>
-            {isLiveAuthenticated ? 'LIVE SUPABASE WORKSPACE' : 'DEMO MODE (ADD SUPABASE KEYS FOR LIVE)'}
-          </span>
+          <span className="font-semibold tracking-tight text-emerald-300">LIVE WORKSPACE</span>
           <span aria-hidden="true">·</span>
-          <span>
-            {isLiveAuthenticated
-              ? `Signed in as ${authEmail}`
-              : 'Fictional data persisted locally'}
-          </span>
+          <span>Signed in as {authEmail}</span>
           <span aria-hidden="true">·</span>
-          <span className={`font-mono ${isLiveAuthenticated ? 'text-slate-300' : 'text-amber-200'}`}>
-            TEST MODE ON · PRODUCTION SENDING LOCKED
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>₹0 Budget</span>
+          <span className="text-slate-300">{store.state.settings.customerFacingBrand}</span>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          {isLiveAuthenticated ? (
-            <>
-              <button
-                onClick={() => void store.refreshLiveWorkspace()}
-                className="text-slate-200 hover:text-white inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3 h-3 ${store.liveLoading ? 'animate-spin' : ''}`} />
-                Sync Live DB
-              </button>
-              <button
-                onClick={() => void handleSignOut()}
-                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-100 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <LogOut className="w-3 h-3" />
-                Sign Out
-              </button>
-            </>
-          ) : (
-            <>
-              {supabaseStatus.configured && (
-                <button
-                  onClick={() => setForceDemoPreview(false)}
-                  className="text-emerald-300 hover:text-white underline whitespace-nowrap"
-                >
-                  Sign In to Live DB
-                </button>
-              )}
-              <button
-                onClick={() => openPublicPreview('feedback', 'fbk_demo_urban_9f3a8c72e1')}
-                className="text-amber-200 hover:text-white underline whitespace-nowrap"
-              >
-                Test Public Form
-              </button>
-              <button
-                onClick={() => openPublicPreview('unsubscribe', 'uns_demo_urban_4c8e1a29b0')}
-                className="text-amber-200 hover:text-white underline whitespace-nowrap"
-              >
-                Test Opt-Out Page
-              </button>
-              <button
-                onClick={store.resetDemoData}
-                className="px-2 py-0.5 bg-amber-900 hover:bg-amber-800 border border-amber-700 rounded text-amber-100 whitespace-nowrap"
-              >
-                Reset Demo
-              </button>
-            </>
-          )}
+          <button
+            onClick={() => void store.refreshLiveWorkspace()}
+            className="text-slate-200 hover:text-white inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3 h-3 ${store.liveLoading ? 'animate-spin' : ''}`} />
+            Sync Live DB
+          </button>
+          <button
+            onClick={() => void handleSignOut()}
+            className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-100 inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <LogOut className="w-3 h-3" />
+            Sign Out
+          </button>
         </div>
       </div>
 

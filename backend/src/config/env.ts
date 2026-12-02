@@ -172,7 +172,7 @@ export function loadBackendEnv(env: Record<string, string | undefined> = process
     nodeEnv: env.NODE_ENV || 'development',
     corsAllowedOrigins,
     productionSendingEnabled: env.PRODUCTION_SENDING_ENABLED === 'true',
-    testModeDefault: env.TEST_MODE_DEFAULT !== 'false',
+    testModeDefault: env.TEST_MODE_DEFAULT === 'true',
     geminiConfigured: Boolean(env.GEMINI_API_KEY?.trim()),
     sanitizedSheetConfigured: Boolean(env.GOOGLE_SHEET_SANITIZED_ID?.trim()),
     n8nBridgeConfigured: Boolean(env.N8N_BOOTSTRAP_TOKEN_SHA256?.trim()),

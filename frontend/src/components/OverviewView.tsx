@@ -163,10 +163,10 @@ export function OverviewView({ store, campaignFilter, onNavigate }: OverviewView
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <p className="text-xs font-medium text-slate-500">Daily Cap &amp; Posture</p>
           <p className="mt-1.5 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            0 / {activeCampaign?.dailyCap ?? state.settings.globalDailySendCap}
+            {metrics.acceptedByGmail} / {activeCampaign?.dailyCap ?? state.settings.globalDailySendCap}
           </p>
-          <p className="mt-1 text-xs text-amber-800 font-medium">
-            {activeCampaign?.status ?? 'PAUSED'} · Production OFF
+          <p className="mt-1 text-xs text-emerald-700 font-medium">
+            {activeCampaign ? `${activeCampaign.status} · Live` : 'Ready · Live Workspace'}
           </p>
         </div>
       </div>

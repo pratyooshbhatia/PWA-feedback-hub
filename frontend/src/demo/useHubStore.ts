@@ -39,9 +39,6 @@ import {
   mapLiveBootstrapToHubState,
   type LiveBootstrapResponse,
 } from '../lib/liveWorkspaceMapper';
-import { createInitialDemoState } from './seedData';
-
-const STORAGE_KEY = 'pwa_feedback_hub_demo_state_v2';
 
 export interface HubStoreOptions {
   liveMode?: boolean;
@@ -54,29 +51,13 @@ export interface ToastNotice {
   message: string;
 }
 
-function loadPersistedState(): HubState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialDemoState();
-    const parsed = JSON.parse(raw) as HubState;
-    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.customers)) {
-      return createInitialDemoState();
-    }
-    return parsed;
-  } catch {
-    return createInitialDemoState();
-  }
-}
-
 function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 }
 
 export function useHubStore(options: HubStoreOptions = {}) {
   const isLiveMode = Boolean(options.liveMode);
-  const [state, setState] = useState<HubState>(() =>
-    isLiveMode ? createEmptyLiveHubState() : loadPersistedState()
-  );
+  const [state, setState] = useState<HubState>(() => createEmptyLiveHubState());
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -108,18 +89,9 @@ export function useHubStore(options: HubStoreOptions = {}) {
     } else {
       setLiveError(null);
       setNeedsMigration(false);
-      setState(loadPersistedState());
+      setState(createEmptyLiveHubState());
     }
   }, [isLiveMode, options.authEmail, refreshLiveWorkspace]);
-
-  useEffect(() => {
-    if (isLiveMode) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota issues in demo mode
-    }
-  }, [isLiveMode, state]);
 
   const notify = useCallback((tone: ToastNotice['tone'], message: string) => {
     const id = makeId('TST');
@@ -169,11 +141,9 @@ export function useHubStore(options: HubStoreOptions = {}) {
   };
 
   const resetDemoData = useCallback(() => {
-    const fresh = createInitialDemoState();
-    localStorage.removeItem(STORAGE_KEY);
-    setState(fresh);
-    notify('info', 'Demo dataset reset to clean fictional baseline.');
-  }, [notify]);
+    void refreshLiveWorkspace();
+    notify('info', 'Refreshed workspace from live Supabase database.');
+  }, [notify, refreshLiveWorkspace]);
 
   const switchActiveMember = useCallback(
     (memberId: string) => {

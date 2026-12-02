@@ -974,17 +974,16 @@ export function SettingsView({ store }: SettingsViewProps) {
 
             <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="font-semibold text-slate-900">Reset Phase 1 Demo Workspace</p>
+                <p className="font-semibold text-slate-900">Sync Live Supabase Workspace</p>
                 <p className="text-slate-500">
-                  Clears browser <span className="font-mono">localStorage</span> and restores the clean 14-customer
-                  fictional dataset.
+                  Re-fetch members, customers, campaigns, suppressions, backups, and settings directly from Supabase.
                 </p>
               </div>
               <button
-                onClick={store.resetDemoData}
-                className="px-3.5 py-1.5 font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 whitespace-nowrap"
+                onClick={() => void store.refreshLiveWorkspace()}
+                className="px-3.5 py-1.5 font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 whitespace-nowrap"
               >
-                Reset Demo Data
+                Sync Live Data
               </button>
             </div>
           </section>
